@@ -21,6 +21,9 @@ import (
 // This converts Chat Completions requests to Anthropic format (via Responses format chain),
 // forwards to Anthropic upstream, and converts responses back to Chat Completions format.
 func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
+	if c.Request != nil {
+		c.Request = c.Request.WithContext(service.WithAnthropicLongContextRequest(c.Request.Context()))
+	}
 	streamStarted := false
 
 	requestStart := time.Now()

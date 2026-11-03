@@ -1,0 +1,1534 @@
+{
+  "_provenance": {
+    "kind": "synthetic_scenario",
+    "source_profile": "cc-2.1.301",
+    "event_names_checked_against": "official 2.1.302 darwin-arm64 package",
+    "not_a_302_capture": true,
+    "removed_events": [
+      "tengu_plugin_agents_md_load",
+      "tengu_plugin_agents_md_mode"
+    ]
+  },
+  "per_prompt": [
+    {
+      "event": "tengu_deferred_tools_pool_change",
+      "props": {
+        "addedCount": 19,
+        "attachmentCount": 0,
+        "attachmentTypesSeen": "",
+        "callSite": "attachments_main",
+        "dtdCount": 0,
+        "failedChanged": false,
+        "failedCount": 0,
+        "lastFailedCount": 0,
+        "lastNeedsAuthCount": 0,
+        "lastPendingCount": 0,
+        "messagesLength": 0,
+        "needsAuthChanged": false,
+        "needsAuthCount": 0,
+        "pendingChanged": false,
+        "pendingCount": 0,
+        "pendingUnmentionedCount": 0,
+        "priorAnnouncedCount": 0,
+        "querySource": "repl_main_thread",
+        "readdedCount": 0,
+        "removedCount": 0,
+        "renderer_mode": "fullscreen",
+        "restoredCount": 0,
+        "resurfacedCount": 0,
+        "retractedCount": 0,
+        "retractionHoldEnabled": false,
+        "returnedAfterHoldCount": 0,
+        "saidNothing": false,
+        "toolSearchAbsent": false,
+        "unlistedCount": 19,
+        "wireHiddenCount": 0
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "props": {
+        "feature_name": "output_style_load",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_attachment_compute_duration",
+      "props": {
+        "attachment_count": 0,
+        "attachment_size_bytes": 0,
+        "duration_ms": 15,
+        "label": "proactivity",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_attachment_compute_duration",
+      "props": {
+        "attachment_count": 0,
+        "attachment_size_bytes": 0,
+        "duration_ms": 13,
+        "label": "output_limit_note",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_attachment_compute_duration",
+      "props": {
+        "attachment_count": 0,
+        "attachment_size_bytes": 0,
+        "duration_ms": 11,
+        "label": "memory_update",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "props": {
+        "feature_name": "plugin_load_output_styles",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_attachments",
+      "props": {
+        "attachment_token_estimates": [
+          "82",
+          "64",
+          "177",
+          "714",
+          "2055",
+          "23"
+        ],
+        "attachment_types": [
+          "environment",
+          "model",
+          "deferred_tools_delta",
+          "agent_listing_delta",
+          "skill_listing",
+          "total_tokens_reminder"
+        ],
+        "query_source": "repl_main_thread",
+        "renderer_mode": "fullscreen",
+        "skill_listing_is_full": true
+      }
+    },
+    {
+      "event": "tengu_input_prompt",
+      "props": {
+        "effort_level": "medium",
+        "is_keep_going": false,
+        "is_negative": false,
+        "is_wakeup": false,
+        "prompt_index": 1,
+        "prompt_length": 18,
+        "prompt_source": "typed",
+        "renderer_mode": "fullscreen",
+        "turn_origin": "human"
+      }
+    },
+    {
+      "event": "tengu_file_history_snapshot_success",
+      "props": {
+        "renderer_mode": "fullscreen",
+        "snapshotCount": 1,
+        "trackedFilesCount": 0
+      }
+    },
+    {
+      "event": "tengu_policy_limits_cache_state_at_first_prompt",
+      "props": {
+        "api_key_prefix": "none",
+        "cache_age_ms": 28897,
+        "credential_road": "env_var",
+        "eligible": true,
+        "eligible_if_base_url_gate_removed": true,
+        "error_reporting_gate": "allowed_taints_clean",
+        "has_api_key_helper": false,
+        "has_auth_token": false,
+        "has_cache": true,
+        "has_custom_base_url": false,
+        "has_unix_socket": false,
+        "live_verdict": true,
+        "load_state": "succeeded",
+        "ms_since_startup": 29913,
+        "outcome_reason": "ok",
+        "renderer_mode": "fullscreen",
+        "startup_await_result": "completed",
+        "token_source": "CLAUDE_CODE_OAUTH_TOKEN",
+        "via_unix_socket": false,
+        "would_fail_closed": false
+      }
+    },
+    {
+      "event": "tengu_sleepy_snowflake_applied",
+      "props": {
+        "model": "claude-haiku-5-5",
+        "renderer_mode": "fullscreen",
+        "source": "growthbook",
+        "value": "all"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "props": {
+        "feature_name": "api_keep_thinking_on_upgrade",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "props": {
+        "feature_name": "memory_load_prompt",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_auto_compact_window_in_force",
+      "props": {
+        "renderer_mode": "fullscreen",
+        "threshold_source": "model-default",
+        "window_model": "claude-sonnet-5-5",
+        "window_origin": "default",
+        "window_tokens": 1000000
+      }
+    },
+    {
+      "event": "tengu_context_announcement",
+      "props": {
+        "announcement_type": "session_context",
+        "query_source": "repl_main_thread",
+        "renderer_mode": "fullscreen",
+        "token_estimate": 88,
+        "updates_copy": false
+      }
+    },
+    {
+      "event": "tengu_context_announcement",
+      "props": {
+        "announcement_type": "date",
+        "query_source": "repl_main_thread",
+        "renderer_mode": "fullscreen",
+        "token_estimate": 9,
+        "updates_copy": false
+      }
+    },
+    {
+      "event": "tengu_reminder_fold_recorded",
+      "props": {
+        "cached": false,
+        "cachedSource": "payload",
+        "carriedForward": false,
+        "fold": false,
+        "inherited": false,
+        "recorded": true,
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_wire_tool_input_echo_recorded",
+      "props": {
+        "cached": true,
+        "cachedSource": "payload",
+        "carriedForward": false,
+        "echo": true,
+        "inherited": false,
+        "recorded": true,
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_context_rendering_recorded",
+      "props": {
+        "carriedForward": false,
+        "renderer_mode": "fullscreen",
+        "rendering": "announced"
+      }
+    },
+    {
+      "event": "tengu_reminder_fold_replayed",
+      "props": {
+        "cached": false,
+        "cachedSource": "payload",
+        "fold": false,
+        "matched": true,
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_sleepy_snowflake_applied",
+      "props": {
+        "model": "claude-sonnet-5-5",
+        "renderer_mode": "fullscreen",
+        "source": "growthbook",
+        "value": "all"
+      }
+    },
+    {
+      "event": "tengu_memdir_loaded",
+      "props": {
+        "memory_access_mode": "files",
+        "memory_type": "auto",
+        "prompt_variant": "base",
+        "renderer_mode": "fullscreen",
+        "total_file_count": 0,
+        "total_subdir_count": 0
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "props": {
+        "feature_name": "deep_link_register",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "props": {
+        "feature_name": "history_save",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_auto_mode_git_state_probe",
+      "props": {
+        "duration_ms": 7,
+        "first_in_process": true,
+        "outcome": "clean",
+        "renderer_mode": "fullscreen",
+        "repo_visibility_lookup": "none",
+        "truncated": false,
+        "wait_ms": 61
+      }
+    },
+    {
+      "event": "tengu_artifact_inherited_type_grant",
+      "props": {
+        "on": false,
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_wire_tool_input_echo_replayed",
+      "props": {
+        "cached": true,
+        "cachedSource": "payload",
+        "echo": true,
+        "matched": true,
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "props": {
+        "feature_name": "session_transcript_write",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "props": {
+        "feature_name": "api_request",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "props": {
+        "feature_name": "api_kept_reminder_clear_at",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_tool_schema_sizes",
+      "props": {
+        "deferredToolsCount": 0,
+        "renderer_mode": "fullscreen",
+        "toolSchemaCharLengths": "{}",
+        "toolSchemasHash": "44136fa355b3",
+        "toolsCharLength": 0,
+        "toolsCount": 0
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "props": {
+        "feature_name": "api_per_turn_effort",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "props": {
+        "feature_name": "api_midconv_cache_proxy",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_wire_shape_recorded",
+      "props": {
+        "inlineTools": true,
+        "keptReminders": true,
+        "overwrote": false,
+        "renderer_mode": "fullscreen",
+        "systemTurns": true,
+        "toolChangeHeader": true
+      }
+    },
+    {
+      "event": "tengu_prompt_suggestion",
+      "props": {
+        "outcome": "suppressed",
+        "prompt_id": "user_intent",
+        "reason": "early_conversation",
+        "renderer_mode": "fullscreen",
+        "source": "cli"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "props": {
+        "feature_name": "hook_stop_handler",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "props": {
+        "feature_name": "turn",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "props": {
+        "feature_name": "shoji_engine",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_bg_classify",
+      "props": {
+        "branch": "heuristic",
+        "chatRelay": false,
+        "closingShape": "declarative",
+        "durationMs": 3,
+        "engine": "heuristic",
+        "minsInPrevState": 0,
+        "newState": "working",
+        "path": "heuristic",
+        "prevState": "working",
+        "projectsRecap": false,
+        "renderer_mode": "fullscreen",
+        "stateChanged": false,
+        "surface_repl": true,
+        "tailChars": 3
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "props": {
+        "feature_name": "tips_spinner_show",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_tip_shown",
+      "props": {
+        "cooldownSessions": 5,
+        "renderer_mode": "fullscreen",
+        "surface": "spinner",
+        "tipIdLength": "artifact-publish-plan"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "props": {
+        "feature_name": "ide_detect",
+        "found": false,
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_render_glyph_cardinality",
+      "props": {
+        "atlas_glyph_keys": 145,
+        "atlas_keys_saturated": false,
+        "is_xtermjs": false,
+        "proactive_reset_count": 0,
+        "proactive_reset_last_reason": "none",
+        "renderer_mode": "fullscreen",
+        "session_age_bucket": "lt_5m",
+        "stylepool_overflowed": false,
+        "stylepool_styles": 13,
+        "term_program": "tmux"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "props": {
+        "feature_name": "prompt_submit",
+        "renderer_mode": "fullscreen"
+      }
+    }
+  ],
+  "per_prompt_loose": [
+    {
+      "event": "tengu_render_glyph_cardinality",
+      "props": {
+        "atlas_glyph_keys": 109,
+        "atlas_keys_saturated": false,
+        "is_xtermjs": false,
+        "proactive_reset_count": 0,
+        "proactive_reset_last_reason": "none",
+        "renderer_mode": "fullscreen",
+        "session_age_bucket": "lt_5m",
+        "stylepool_overflowed": false,
+        "stylepool_styles": 8,
+        "term_program": "tmux"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "props": {
+        "feature_name": "render_stylepool",
+        "renderer_mode": "fullscreen"
+      }
+    }
+  ],
+  "startup": [
+    {
+      "event": "tengu_managed_settings_os_read",
+      "offset_ms": 0,
+      "props": {
+        "await_ms": 0,
+        "is_wsl": false
+      }
+    },
+    {
+      "event": "tengu_feature_sad",
+      "offset_ms": 0,
+      "props": {
+        "dropped_count": 1,
+        "error_code": "expired_dropped",
+        "feature_name": "ca_certs_load",
+        "tengu_quizzical_giraffe": "unset"
+      }
+    },
+    {
+      "event": "tengu_reset_pro_to_opus_default",
+      "offset_ms": 0,
+      "props": {
+        "skipped": true
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 0,
+      "props": {
+        "feature_name": "migration_notification_dismissals"
+      }
+    },
+    {
+      "event": "tengu_cli_flags",
+      "offset_ms": 102,
+      "props": {
+        "flag_count": 0,
+        "flags": ""
+      }
+    },
+    {
+      "event": "tengu_plugin_skills_dir_loaded",
+      "offset_ms": 116,
+      "props": {
+        "count": 0,
+        "error_count": 0,
+        "project_count": 0,
+        "project_suppressed_count": 0,
+        "user_count": 0
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 118,
+      "props": {
+        "feature_name": "plugin_load_all"
+      }
+    },
+    {
+      "event": "tengu_remote_settings_fetch",
+      "offset_ms": 793,
+      "props": {
+        "attempts": 1,
+        "auth_type": "oauth",
+        "awaited": false,
+        "credential_origin": "injected_token",
+        "credential_road": "env_var",
+        "duration_ms": 680,
+        "had_cache": false,
+        "has_custom_base_url": false,
+        "hedged": false,
+        "is_load": true,
+        "ms_since_startup": 923,
+        "outcome_reason": "none_configured",
+        "prefetched": true,
+        "request_id_present": true,
+        "response_content_type": "json",
+        "response_kind": "none_configured",
+        "retried_after_401": false,
+        "stored_copy": "none",
+        "stored_copy_gate": "shadow",
+        "success": true,
+        "token_refresh_outcome": "not_needed",
+        "token_source": "CLAUDE_CODE_OAUTH_TOKEN"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 812,
+      "props": {
+        "feature_name": "remote_managed_settings_pull",
+        "status": "no_content"
+      }
+    },
+    {
+      "event": "tengu_policy_limits_fetch",
+      "offset_ms": 823,
+      "props": {
+        "api_key_prefix": "none",
+        "attempts": 1,
+        "auth_type": "oauth",
+        "awaited": true,
+        "cache_stamp": "none",
+        "compliance_taint_count": 0,
+        "credential_road": "env_var",
+        "duration_ms": 755,
+        "fetch_trigger": "load",
+        "had_cache": false,
+        "has_api_key_helper": false,
+        "has_auth_token": false,
+        "has_custom_base_url": false,
+        "has_unix_socket": false,
+        "hedged": false,
+        "is_load": true,
+        "ms_since_startup": 1012,
+        "outcome_reason": "ok",
+        "prefetched": true,
+        "proxy_in_use": true,
+        "proxy_is_loopback": false,
+        "response_kind": "body",
+        "restrictions_denied_count": 0,
+        "retried_after_401": false,
+        "stored_copy": "none",
+        "stored_copy_gate": "shadow",
+        "success": true,
+        "token_source": "CLAUDE_CODE_OAUTH_TOKEN",
+        "verdictless_retry_scheduled": false,
+        "via_unix_socket": false,
+        "verdictless": false
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 828,
+      "props": {
+        "feature_name": "policy_limits_load"
+      }
+    },
+    {
+      "event": "tengu_managed_config_ready",
+      "offset_ms": 848,
+      "props": {
+        "barrier_crossed_ms": 1205,
+        "emitted_ms": 1205,
+        "is_default_command": true,
+        "policy_api_provider": "firstParty",
+        "policy_awaited": true,
+        "policy_barrier": "completed",
+        "policy_barrier_wait_ms": 17,
+        "policy_cache_age_ms": 5,
+        "policy_eligible_if_base_url_gate_removed": true,
+        "policy_fetch_ms": 755,
+        "policy_had_cache": false,
+        "policy_has_api_key_helper": false,
+        "policy_has_auth_token": false,
+        "policy_has_custom_base_url": false,
+        "policy_live_verdict": true,
+        "policy_load_state": "succeeded",
+        "policy_outcome_reason": "ok",
+        "policy_settled_ms": 1203,
+        "policy_source": "fetch",
+        "policy_would_fail_closed": false,
+        "settings_awaited": false,
+        "settings_barrier": "completed",
+        "settings_barrier_wait_ms": 711,
+        "settings_fetch_ms": 680,
+        "settings_had_cache": false,
+        "settings_outcome_reason": "none_configured",
+        "settings_settled_ms": 1186,
+        "settings_source": "none",
+        "settled_ms": 1203,
+        "trigger": "both_resolved"
+      }
+    },
+    {
+      "event": "tengu_org_config_gate_shadow",
+      "offset_ms": 849,
+      "props": {
+        "blocked_ms": 0,
+        "candidate_if_armed": false,
+        "candidate_now": false,
+        "credential_shape": "untiered_login",
+        "decision": "pass",
+        "exclusion_if_armed": "tier_unknown",
+        "exclusion_now": "tier_unknown",
+        "flag_enabled": false,
+        "flag_percent": 0,
+        "flag_source": "fallback",
+        "grace_ttl_hours": 96,
+        "policy_has_cache": false,
+        "policy_reason": "ok",
+        "settings_has_cache": true,
+        "settings_reason": "none_configured",
+        "surface": "startup"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 865,
+      "props": {
+        "feature_name": "plugin_load_workflows"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 866,
+      "props": {
+        "feature_name": "plugin_load_commands"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 871,
+      "props": {
+        "feature_name": "plugin_load_skills"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 875,
+      "props": {
+        "feature_name": "workflow_discover",
+        "found": 0
+      }
+    },
+    {
+      "event": "tengu_dir_search",
+      "offset_ms": 877,
+      "props": {
+        "durationMs": 13,
+        "managedFilesFound": 0,
+        "projectDirsSearched": 0,
+        "projectFilesFound": 0,
+        "subdir": "agents",
+        "userFilesFound": 0
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 879,
+      "props": {
+        "feature_name": "plugin_load_agents"
+      }
+    },
+    {
+      "event": "tengu_dir_search",
+      "offset_ms": 881,
+      "props": {
+        "durationMs": 9,
+        "managedFilesFound": 0,
+        "projectDirsSearched": 0,
+        "projectFilesFound": 0,
+        "subdir": "commands",
+        "userFilesFound": 0
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 882,
+      "props": {
+        "feature_name": "skill_load_commands_dir"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 902,
+      "props": {
+        "feature_name": "agents_cross_session_inbox"
+      }
+    },
+    {
+      "event": "tengu_uds_startup_bind",
+      "offset_ms": 902,
+      "props": {
+        "bound": true,
+        "durationMs": 42
+      }
+    },
+    {
+      "event": "tengu_shell_set_cwd",
+      "offset_ms": 912,
+      "props": {
+        "success": true
+      }
+    },
+    {
+      "event": "tengu_started",
+      "offset_ms": 914,
+      "props": {
+        "in_tmux_worktree": false,
+        "tengu_quizzical_giraffe": "unset",
+        "tmux_flag": false,
+        "worktree_flag": false
+      }
+    },
+    {
+      "event": "tengu_version_lock_acquired",
+      "offset_ms": 924,
+      "props": {
+        "is_lifetime_lock": true,
+        "is_pid_based": true
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 966,
+      "props": {
+        "feature_name": "plugin_load_hooks"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3071,
+      "props": {
+        "feature_name": "agents_md"
+      }
+    },
+    {
+      "event": "tengu_artifact_toolset",
+      "offset_ms": 3491,
+      "props": {
+        "on": true,
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3493,
+      "props": {
+        "feature_name": "cmd_load",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3493,
+      "props": {
+        "feature_name": "startup_resolve_model",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_nonblocking_stdout",
+      "offset_ms": 3493,
+      "props": {
+        "renderer_mode": "fullscreen",
+        "result": "installed"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3493,
+      "props": {
+        "feature_name": "terminal_nonblocking_stdout",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_timer",
+      "offset_ms": 3493,
+      "props": {
+        "durationMs": 2454,
+        "event": "startup",
+        "renderer_mode": "fullscreen",
+        "resumed": false
+      }
+    },
+    {
+      "event": "tengu_startup_manual_model_config",
+      "offset_ms": 3493,
+      "props": {
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_rc_autostart_resolved",
+      "offset_ms": 3493,
+      "props": {
+        "default_source": "org_policy",
+        "default_value": false,
+        "env_remote": false,
+        "explicit_setting": "unset",
+        "explicit_source": "none",
+        "mirror": false,
+        "reattach": false,
+        "remote_control_flag": false,
+        "renderer_mode": "fullscreen",
+        "result": "off",
+        "thin_client": false
+      }
+    },
+    {
+      "event": "tengu_prompt_suggestion_init",
+      "offset_ms": 3493,
+      "props": {
+        "enabled": true,
+        "renderer_mode": "fullscreen",
+        "source": "setting"
+      }
+    },
+    {
+      "event": "tengu_timer",
+      "offset_ms": 3493,
+      "props": {
+        "durationMs": 12,
+        "event": "plugins_init",
+        "headless": false,
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3493,
+      "props": {
+        "feature_name": "lsp_config_load",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3493,
+      "props": {
+        "feature_name": "lsp_init",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3493,
+      "props": {
+        "feature_name": "lsp_diagnostics_register",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3493,
+      "props": {
+        "feature_name": "provider_route",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_ripgrep_availability",
+      "offset_ms": 3493,
+      "props": {
+        "renderer_mode": "fullscreen",
+        "using_system": 0,
+        "working": 1
+      }
+    },
+    {
+      "event": "tengu_init",
+      "offset_ms": 3493,
+      "props": {
+        "allowDangerouslySkipPermissionsPassed": false,
+        "apiKeySource": "none",
+        "autoModeAvailable": true,
+        "autoModeCircuitBroken": false,
+        "autoModeDisabledByTrustedPolicy": false,
+        "autoModeEnabledState": "disabled",
+        "autoModeEnabledStateSource": "gb",
+        "autoModeFromFallback": false,
+        "autoUpdatesChannel": "latest",
+        "bootstrap_entry": "cli",
+        "dangerouslySkipPermissionsPassed": false,
+        "debug": false,
+        "debugToStderr": false,
+        "entrypoint": "claude",
+        "focusView": false,
+        "githubActionInputsPresent": false,
+        "hasInitialPrompt": false,
+        "hasStdin": false,
+        "has_android_app_project": false,
+        "has_android_project": false,
+        "has_bazel": false,
+        "has_ci_config": false,
+        "has_compose": false,
+        "has_devcontainer": false,
+        "has_dockerfile": false,
+        "has_env_file": false,
+        "has_ios_app_project": false,
+        "has_mcp_localhost": false,
+        "has_mcp_managed": false,
+        "has_mcp_other": false,
+        "has_mcp_private_network": false,
+        "has_mcp_public": false,
+        "has_mcp_stdio": false,
+        "has_nix": false,
+        "has_private_registry": false,
+        "has_remote": false,
+        "has_secrets_manager_refs": false,
+        "has_xcode_project": false,
+        "inProtectedNamespace": false,
+        "inputFormat": "text",
+        "is_git": true,
+        "lockfile_family": "none",
+        "mcpClientCount": 0,
+        "modeIsBypass": false,
+        "model_definition_source": "compiled_catalog",
+        "model_setting_source": "default",
+        "numAllowedTools": 0,
+        "numDisallowedTools": 0,
+        "os_locked_toolchain": "none",
+        "outputFormat": "text",
+        "permissionMode": "default",
+        "print": false,
+        "private_registry_host_class": "none",
+        "remote_host_class": "none",
+        "rendererEntryPath": "gb_on",
+        "renderer_mode": "fullscreen",
+        "restricted": false,
+        "thinkingType": "adaptive",
+        "verbose": false,
+        "worktree": false
+      }
+    },
+    {
+      "event": "tengu_config_lock_contention",
+      "offset_ms": 3494,
+      "props": {
+        "lock_time_ms": 150,
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_startup_telemetry",
+      "offset_ms": 3494,
+      "props": {
+        "are_unsandboxed_commands_allowed": true,
+        "auto_mode_allow_rule_count": 0,
+        "auto_mode_environment_rule_count": 0,
+        "auto_mode_hard_deny_rule_count": 0,
+        "auto_mode_rule_word_count": 0,
+        "auto_mode_soft_deny_rule_count": 0,
+        "auto_updater_disabled": false,
+        "gh_auth_status": "not_installed",
+        "has_node_extra_ca_certs": false,
+        "is_auto_bash_allowed_if_sandbox_enabled": true,
+        "is_git": true,
+        "model_definition_source": "compiled_catalog",
+        "model_setting_source": "default",
+        "nondefault_setting_count": 0,
+        "nondefault_settings": "",
+        "precompute_compaction_setting_enabled": true,
+        "precompute_compaction_setting_source": "default",
+        "prefers_reduced_motion": false,
+        "renderer_mode": "fullscreen",
+        "sandbox_enabled": false,
+        "set_env_var_count": 1,
+        "set_env_vars": "CLAUDE_CODE_OAUTH_TOKEN",
+        "set_user_settings": "",
+        "set_user_settings_count": 0,
+        "theme": "dark",
+        "warm_spare_claimed": false,
+        "worktree_count": 1
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3494,
+      "props": {
+        "feature_name": "keybinding_load_user_config",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_auto_default_notice_shown",
+      "offset_ms": 3494,
+      "props": {
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_voice_init_gate",
+      "offset_ms": 3494,
+      "props": {
+        "auth_version": 0,
+        "has_voice_auth": false,
+        "renderer_mode": "fullscreen",
+        "user_intent_disk": false,
+        "user_intent_store": false,
+        "voice_mode_allowed": false
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3494,
+      "props": {
+        "feature_name": "plugin_load_monitors",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3494,
+      "props": {
+        "feature_name": "auth_api_key_verify",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_bridge_repl_evaluated",
+      "offset_ms": 3494,
+      "props": {
+        "renderer_mode": "fullscreen",
+        "repl_bridge_enabled": false,
+        "would_auto_on": false
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3494,
+      "props": {
+        "feature_name": "plugin_arm_monitor",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3494,
+      "props": {
+        "feature_name": "plugin_load_workflows",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_shell_allow_rules_at_init",
+      "offset_ms": 3494,
+      "props": {
+        "renderer_mode": "fullscreen",
+        "total_shell_allow_rules": 0
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3494,
+      "props": {
+        "feature_name": "cmd_load",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_fleet_nudge_state",
+      "offset_ms": 3494,
+      "props": {
+        "done_count": 0,
+        "increased": false,
+        "needs_input_count": 0,
+        "renderer_mode": "fullscreen",
+        "succeeded_count": 0
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3494,
+      "props": {
+        "feature_name": "keybinding_watcher_init",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_claudeai_mcp_eligibility",
+      "offset_ms": 3494,
+      "props": {
+        "renderer_mode": "fullscreen",
+        "state": "missing_scope"
+      }
+    },
+    {
+      "event": "tengu_mcp_servers",
+      "offset_ms": 3494,
+      "props": {
+        "agent": 0,
+        "claudeai": 0,
+        "enterprise": 0,
+        "global": 0,
+        "plugin": 0,
+        "project": 0,
+        "renderer_mode": "fullscreen",
+        "user": 0
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3494,
+      "props": {
+        "feature_name": "workflow_discover",
+        "found": 0,
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_claudemd__initial_load",
+      "offset_ms": 3494,
+      "props": {
+        "agents_md_count": 0,
+        "automem_count": 0,
+        "duration_ms": 471,
+        "file_count": 0,
+        "instructions_content_length": 0,
+        "local_count": 0,
+        "managed_count": 0,
+        "max_file_content_length": 0,
+        "project_count": 0,
+        "renderer_mode": "fullscreen",
+        "total_content_length": 0,
+        "user_count": 0
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3494,
+      "props": {
+        "feature_name": "context_claude_md_load",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3494,
+      "props": {
+        "feature_name": "plugin_marketplace_bg_install",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3494,
+      "props": {
+        "feature_name": "plugin_load_themes",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_plugins_loaded",
+      "offset_ms": 3494,
+      "props": {
+        "agent_count": 0,
+        "disabled_count": 0,
+        "enabled_count": 0,
+        "error_count": 0,
+        "has_custom_plugin_cache_dir": false,
+        "hook_count": 0,
+        "inline_count": 0,
+        "lsp_count": 0,
+        "marketplace_count": 0,
+        "mcp_count": 0,
+        "renderer_mode": "fullscreen",
+        "skill_count": 0,
+        "synced_count": 0,
+        "theme_count": 0
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3494,
+      "props": {
+        "feature_name": "plugin_load_monitors",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3494,
+      "props": {
+        "feature_name": "plugin_arm_monitor",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_dir_search",
+      "offset_ms": 3494,
+      "props": {
+        "durationMs": 34,
+        "managedFilesFound": 0,
+        "projectDirsSearched": 0,
+        "projectFilesFound": 0,
+        "renderer_mode": "fullscreen",
+        "subdir": "workflows",
+        "userFilesFound": 0
+      }
+    },
+    {
+      "event": "tengu_dir_search",
+      "offset_ms": 3494,
+      "props": {
+        "durationMs": 35,
+        "managedFilesFound": 0,
+        "projectDirsSearched": 0,
+        "projectFilesFound": 0,
+        "renderer_mode": "fullscreen",
+        "subdir": "skills",
+        "userFilesFound": 0
+      }
+    },
+    {
+      "event": "tengu_dir_search",
+      "offset_ms": 3494,
+      "props": {
+        "durationMs": 35,
+        "managedFilesFound": 0,
+        "projectDirsSearched": 0,
+        "projectFilesFound": 0,
+        "renderer_mode": "fullscreen",
+        "subdir": "routines",
+        "userFilesFound": 0
+      }
+    },
+    {
+      "event": "tengu_dir_search",
+      "offset_ms": 3494,
+      "props": {
+        "durationMs": 35,
+        "managedFilesFound": 0,
+        "projectDirsSearched": 0,
+        "projectFilesFound": 0,
+        "renderer_mode": "fullscreen",
+        "subdir": "output-styles",
+        "userFilesFound": 0
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3494,
+      "props": {
+        "feature_name": "native_check_install",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3494,
+      "props": {
+        "feature_name": "context_git_detect",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_terminal_probe",
+      "offset_ms": 3494,
+      "props": {
+        "dec2026_allowlist": false,
+        "is_ssh": false,
+        "linux_clipboard_tool": "none",
+        "mouse_mode": "full",
+        "multiplexer": "tmux",
+        "renderer_entry_path": "gb_on",
+        "renderer_mode": "fullscreen",
+        "term_cols": 160,
+        "term_program_version": "other",
+        "term_rows": 45,
+        "vte_terminal": false,
+        "xtversion": "tmux 3.3a"
+      }
+    },
+    {
+      "event": "tengu_file_suggestions_git_ls_files",
+      "offset_ms": 3494,
+      "props": {
+        "duration_ms": 82,
+        "file_count": 1,
+        "renderer_mode": "fullscreen",
+        "tracked_count": 1,
+        "untracked_count": 0
+      }
+    },
+    {
+      "event": "tengu_fork_subagent_enabled",
+      "offset_ms": 3494,
+      "props": {
+        "renderer_mode": "fullscreen",
+        "source": "default"
+      }
+    },
+    {
+      "event": "tengu_context_size",
+      "offset_ms": 3494,
+      "props": {
+        "claude_md_size": 0,
+        "git_status_size": 0,
+        "has_user_email": false,
+        "mcp_servers_count": 0,
+        "mcp_tools_count": 0,
+        "mcp_tools_tokens": 0,
+        "non_mcp_tools_count": 33,
+        "non_mcp_tools_tokens": 12573,
+        "project_file_count_rounded": 30,
+        "renderer_mode": "fullscreen",
+        "total_context_size": 0
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3494,
+      "props": {
+        "feature_name": "api_bootstrap_fetch",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_client_data_cache_key",
+      "offset_ms": 3494,
+      "props": {
+        "legacy_fallback": false,
+        "renderer_mode": "fullscreen",
+        "slot_changed": true,
+        "slot_hit": false,
+        "slot_stale": false
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 3494,
+      "props": {
+        "feature_name": "settings_watcher_start",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 6020,
+      "props": {
+        "feature_name": "mcp_registry_fetch",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_mcp_registry_fetch",
+      "offset_ms": 6020,
+      "props": {
+        "duration_ms": 3323,
+        "renderer_mode": "fullscreen",
+        "source": "legacy",
+        "success": true,
+        "url_count": 294
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 7691,
+      "props": {
+        "feature_name": "plugin_official_marketplace_fetch",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_official_marketplace_auto_install",
+      "offset_ms": 7718,
+      "props": {
+        "installed": false,
+        "renderer_mode": "fullscreen",
+        "skipped": true,
+        "via_gcs": false
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 9668,
+      "props": {
+        "duration_ms": 0,
+        "feature_name": "update_detection",
+        "first_in_process": false,
+        "installation_type": "native",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_native_auto_updater_start",
+      "offset_ms": 9674,
+      "props": {
+        "renderer_mode": "fullscreen"
+      }
+    }
+  ],
+  "update": [
+    {
+      "event": "tengu_version_check_success",
+      "offset_ms": 10277,
+      "props": {
+        "attempt": 1,
+        "latency_ms": 603,
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 10277,
+      "props": {
+        "feature_name": "update_check",
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_native_update_complete",
+      "offset_ms": 10280,
+      "props": {
+        "latency_ms": 607,
+        "renderer_mode": "fullscreen",
+        "was_already_running": true,
+        "was_force_reinstall": false,
+        "was_new_install": false
+      }
+    },
+    {
+      "event": "tengu_native_auto_updater_up_to_date",
+      "offset_ms": 10293,
+      "props": {
+        "latency_ms": 621,
+        "renderer_mode": "fullscreen"
+      }
+    },
+    {
+      "event": "tengu_native_version_cleanup",
+      "offset_ms": 10303,
+      "props": {
+        "deleted_count": 0,
+        "error_count": 0,
+        "lock_failed_count": 0,
+        "protected_count": 1,
+        "renderer_mode": "fullscreen",
+        "retained_count": 2,
+        "total_count": 1
+      }
+    },
+    {
+      "event": "tengu_feature_ok",
+      "offset_ms": 10303,
+      "props": {
+        "feature_name": "native_cleanup_versions",
+        "renderer_mode": "fullscreen"
+      }
+    }
+  ]
+}

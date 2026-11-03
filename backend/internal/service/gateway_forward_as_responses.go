@@ -119,6 +119,7 @@ func (s *GatewayService) ForwardAsResponses(
 	}
 
 	// 7. Enforce cache_control block limit
+	anthropicBody = applyConvertedAnthropicCacheBreakpoints(anthropicBody, mappedModel, account)
 	anthropicBody = enforceCacheControlLimit(anthropicBody)
 
 	// 8. Get access token
@@ -128,9 +129,9 @@ func (s *GatewayService) ForwardAsResponses(
 	}
 
 	// 9. Get proxy URL
-	proxyURL := ""
-	if account.ProxyID != nil && account.Proxy != nil {
-		proxyURL = account.Proxy.URL()
+	proxyURL, err := guardedAnthropicProxyURL(account)
+	if err != nil {
+		return nil, err
 	}
 
 	// 10. Build upstream request

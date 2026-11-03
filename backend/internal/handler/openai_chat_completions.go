@@ -21,6 +21,9 @@ import (
 // ChatCompletions handles OpenAI Chat Completions API requests.
 // POST /v1/chat/completions
 func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
+	if c.Request != nil {
+		c.Request = c.Request.WithContext(service.WithAnthropicLongContextRequest(c.Request.Context()))
+	}
 	streamStarted := false
 	defer h.recoverResponsesPanic(c, &streamStarted)
 

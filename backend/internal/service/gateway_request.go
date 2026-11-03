@@ -48,9 +48,14 @@ var (
 // 仅在 GenerateSessionHash 第 3 级 fallback（消息内容 hash）时混入，
 // 避免不同用户发送相同消息产生相同 hash 导致账号集中。
 type SessionContext struct {
-	ClientIP  string
-	UserAgent string
-	APIKeyID  int64
+	UserID        int64
+	SessionID     string
+	RequestClass  string
+	AgentID       string
+	ParentAgentID string
+	ClientIP      string
+	UserAgent     string
+	APIKeyID      int64
 }
 
 type jsonRange struct {
@@ -1037,6 +1042,15 @@ func sanitizeAnthropicBodyForBetaTokens(body []byte, anthropicBetaHeader string)
 
 	changed := false
 
+	// safeguards is a dangerous-tool-use beta request field. Mimicry, policy
+	// filtering or header overrides can remove its beta; keep the body in sync
+	// before CCH signing to avoid "safeguards: Extra inputs are not permitted".
+	if b, deleted := stripAnthropicBodyFieldUnlessBeta(
+		body, "safeguards", anthropicBetaHeader, xiuBetaDangerousToolUse,
+	); deleted {
+		body, changed = b, true
+	}
+
 	// context_management：需要 context-management beta。
 	if b, deleted := stripAnthropicBodyFieldUnlessBeta(
 		body, "context_management", anthropicBetaHeader, anthropicBetaContextManagementToken,
@@ -1049,6 +1063,15 @@ func sanitizeAnthropicBodyForBetaTokens(body []byte, anthropicBetaHeader string)
 		body, "thinking.block_binding", anthropicBetaHeader, claude.BetaThinkingBindingControls,
 	); deleted {
 		body, changed = b, true
+	}
+
+	// CC sends updates together with its beta, then removes them on downgrade.
+	// If policy or an override removes that token, omit just the optional display.
+	// Other values remain client-owned, including highlights -> omitted recovery.
+	if gjson.GetBytes(body, "thinking.display").String() == "updates" {
+		if b, deleted := stripAnthropicBodyFieldUnlessBeta(body, "thinking.display", anthropicBetaHeader, xiuBetaThinkingDisplayUpdates); deleted {
+			body, changed = b, true
+		}
 	}
 
 	// fallbacks：server-side refusal fallback，仅接受 server-side-fallback beta。

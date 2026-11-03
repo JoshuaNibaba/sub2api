@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
@@ -160,7 +161,8 @@ type IdentityCache interface {
 
 // IdentityService 管理OAuth账号的请求身份指纹
 type IdentityService struct {
-	cache IdentityCache
+	cache          IdentityCache
+	initialization [64]sync.Mutex
 }
 
 // NewIdentityService 创建新的IdentityService
@@ -176,6 +178,10 @@ func (s *IdentityService) GetOrCreateFingerprint(ctx context.Context, accountID 
 	clientUA := strings.TrimSpace(headers.Get("User-Agent"))
 	uaAcceptable := isAcceptableFingerprintUserAgent(clientUA)
 
+	// Bound local lock striping also protects legacy/test cache implementations.
+	lock := &s.initialization[uint64(accountID)%uint64(len(s.initialization))]
+	lock.Lock()
+	defer lock.Unlock()
 	// 尝试从缓存获取指纹
 	cached, err := s.cache.GetFingerprint(ctx, accountID)
 	if err == nil && cached != nil {
@@ -255,6 +261,11 @@ func (s *IdentityService) GetOrCreateFingerprint(ctx context.Context, accountID 
 	fp.ClientID = generateClientID()
 	fp.UpdatedAt = time.Now().Unix()
 
+	if atomicCache, ok := s.cache.(interface {
+		GetOrCreateFingerprint(context.Context, int64, *Fingerprint) (*Fingerprint, error)
+	}); ok {
+		return atomicCache.GetOrCreateFingerprint(ctx, accountID, fp)
+	}
 	// 保存到缓存（7天TTL，每24小时自动续期）
 	if err := s.cache.SetFingerprint(ctx, accountID, fp); err != nil {
 		logger.LegacyPrintf("service.identity", "Warning: failed to cache fingerprint for account %d: %v", accountID, err)

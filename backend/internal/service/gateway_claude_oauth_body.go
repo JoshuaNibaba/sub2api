@@ -999,7 +999,7 @@ func collectCacheControlPaths(body []byte) (invalidThinking []cacheControlPath, 
 		system.ForEach(func(_, item gjson.Result) bool {
 			if item.Get("cache_control").Exists() {
 				path := fmt.Sprintf("system.%d.cache_control", sysIndex)
-				if item.Get("type").String() == "thinking" {
+				if item.Get("type").String() == "thinking" || item.Get("type").String() == "redacted_thinking" {
 					invalidThinking = append(invalidThinking, cacheControlPath{
 						path: path,
 						log:  "[Warning] Removed illegal cache_control from thinking block in system",
@@ -1023,7 +1023,7 @@ func collectCacheControlPaths(body []byte) (invalidThinking []cacheControlPath, 
 				content.ForEach(func(_, item gjson.Result) bool {
 					if item.Get("cache_control").Exists() {
 						path := fmt.Sprintf("messages.%d.content.%d.cache_control", msgIndex, contentIndex)
-						if item.Get("type").String() == "thinking" {
+						if item.Get("type").String() == "thinking" || item.Get("type").String() == "redacted_thinking" {
 							invalidThinking = append(invalidThinking, cacheControlPath{
 								path: path,
 								log:  fmt.Sprintf("[Warning] Removed illegal cache_control from thinking block in messages[%d].content[%d]", msgIndex, contentIndex),
@@ -1088,6 +1088,9 @@ func enforceCacheControlBlockLimit(body []byte) []byte {
 	}
 
 	count := len(messagePaths) + len(toolPaths) + len(systemPaths)
+	if count >= maxCacheControlBlocks {
+		count += automaticCacheControlExtraCount(out)
+	}
 	if count <= maxCacheControlBlocks {
 		if modified {
 			return out
@@ -1097,6 +1100,7 @@ func enforceCacheControlBlockLimit(body []byte) []byte {
 
 	// 超限：优先从 tools 中移除，再从 messages 中移除，最后才从 system 中移除。
 	remaining := count - maxCacheControlBlocks
+	autoCount := automaticCacheControlExtraCount(out)
 	for i := len(toolPaths) - 1; i >= 0 && remaining > 0; i-- {
 		path := toolPaths[i]
 		if !gjson.GetBytes(out, path).Exists() {
@@ -1108,7 +1112,9 @@ func enforceCacheControlBlockLimit(body []byte) []byte {
 		}
 		out = next
 		modified = true
-		remaining--
+		nextAutoCount := automaticCacheControlExtraCount(out)
+		remaining += nextAutoCount - autoCount - 1
+		autoCount = nextAutoCount
 	}
 
 	for _, path := range messagePaths {
@@ -1124,7 +1130,9 @@ func enforceCacheControlBlockLimit(body []byte) []byte {
 		}
 		out = next
 		modified = true
-		remaining--
+		nextAutoCount := automaticCacheControlExtraCount(out)
+		remaining += nextAutoCount - autoCount - 1
+		autoCount = nextAutoCount
 	}
 
 	for i := len(systemPaths) - 1; i >= 0 && remaining > 0; i-- {
@@ -1138,7 +1146,9 @@ func enforceCacheControlBlockLimit(body []byte) []byte {
 		}
 		out = next
 		modified = true
-		remaining--
+		nextAutoCount := automaticCacheControlExtraCount(out)
+		remaining += nextAutoCount - autoCount - 1
+		autoCount = nextAutoCount
 	}
 
 	if modified {

@@ -205,7 +205,10 @@ func writeEmulatedWebSearch(
 }
 
 func doWebSearch(ctx context.Context, account *Account, query string) (*websearch.SearchResponse, string, error) {
-	proxyURL := resolveAccountProxyURL(account)
+	proxyURL, proxyErr := guardedAccountProxyURL(account)
+	if proxyErr != nil {
+		return nil, "", fmt.Errorf("%w: %w", websearch.ErrProxyUnavailable, proxyErr)
+	}
 	mgr := getWebSearchManager()
 	if mgr == nil {
 		return nil, "", fmt.Errorf("web search emulation: manager not initialized")

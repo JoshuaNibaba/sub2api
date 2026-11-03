@@ -891,10 +891,13 @@ func TestGatewayService_AnthropicOAuthMimic_RewritesSystemWithBillingBlock(t *te
 			}
 
 			account := &Account{
-				ID:          301,
-				Name:        "anthropic-oauth-mimic",
-				Platform:    PlatformAnthropic,
-				Type:        AccountTypeOAuth,
+				ID:       301,
+				Name:     "anthropic-oauth-mimic",
+				Platform: PlatformAnthropic,
+				Type:     AccountTypeOAuth,
+				// This test asserts the legacy full beta/header defaults. The Xiu
+				// profile behavior is covered by the Xiu request/identity tests.
+				Extra:       map[string]any{"xiu_enabled": false},
 				Concurrency: 1,
 				Credentials: map[string]any{
 					"access_token": "oauth-token",
@@ -998,6 +1001,7 @@ func TestGatewayService_AnthropicOAuthRealClaudeCodeHaiku_PreservesClientHeaders
 	}
 	account := &Account{
 		ID: 302, Name: "anthropic-real-cc", Platform: PlatformAnthropic, Type: AccountTypeOAuth, Concurrency: 1,
+		Extra:       map[string]any{"xiu_enabled": false},
 		Credentials: map[string]any{"access_token": "oauth-token"}, Status: StatusActive, Schedulable: true,
 	}
 

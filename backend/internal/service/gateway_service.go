@@ -448,6 +448,16 @@ var allowedHeaders = map[string]bool{
 	"accept-encoding":                           true,
 	"x-claude-code-session-id":                  true,
 	"x-client-request-id":                       true,
+	"x-claude-code-prompt-id":                   true,
+	"x-claude-code-request-class":               true,
+	"x-claude-code-agent-id":                    true,
+	"x-claude-code-parent-agent-id":             true,
+	"x-claude-code-agent-type":                  true,
+	"x-claude-remote-container-id":              true,
+	"x-claude-remote-session-id":                true,
+	"x-claude-remote-session-origin":            true,
+	"traceparent":                               true,
+	"tracestate":                                true,
 }
 
 // ErrStickySessionNotFound is returned by GatewayCache.GetSessionAccountID
@@ -768,6 +778,7 @@ func (s *GatewayService) TempUnscheduleRetryableError(ctx context.Context, accou
 
 // GatewayService handles API gateway operations
 type GatewayService struct {
+	xiuTelemetryRuntime   xiuTelemetryRuntime
 	accountRepo           AccountRepository
 	groupRepo             GroupRepository
 	usageLogRepo          UsageLogRepository
@@ -890,6 +901,7 @@ func NewGatewayService(
 	if path := strings.TrimSpace(os.Getenv(debugGatewayBodyEnv)); path != "" {
 		svc.initDebugGatewayBodyFile(path)
 	}
+	svc.xiuEnsureTelemetryWorker()
 	return svc
 }
 
@@ -899,6 +911,9 @@ func (s *GatewayService) GenerateSessionHash(parsed *ParsedRequest) string {
 		return ""
 	}
 
+	if route := xiuExplicitRoutingKey(parsed); route != "" {
+		return route
+	}
 	// 1. 最高优先级：从 metadata.user_id 提取 session_xxx
 	if parsed.MetadataUserID != "" {
 		uid := ParseMetadataUserID(parsed.MetadataUserID)
@@ -1010,7 +1025,7 @@ func (s *GatewayService) GetCachedSessionAccountID(ctx context.Context, groupID 
 	if sessionHash == "" || s.cache == nil {
 		return 0, nil
 	}
-	accountID, err := s.cache.GetSessionAccountID(ctx, derefGroupID(groupID), sessionHash)
+	accountID, err := s.xiuCachedRoutingAccountID(ctx, groupID, sessionHash)
 	if err != nil {
 		return 0, err
 	}
@@ -1252,6 +1267,11 @@ func (s *GatewayService) hashContent(content string) string {
 
 // GetAccessToken 获取账号凭证
 func (s *GatewayService) GetAccessToken(ctx context.Context, account *Account) (string, string, error) {
+	if account != nil && account.Platform == PlatformAnthropic {
+		if _, err := guardedAccountProxyURL(account); err != nil {
+			return "", "", err
+		}
+	}
 	switch account.Type {
 	case AccountTypeOAuth, AccountTypeSetupToken:
 		// Both oauth and setup-token use OAuth token flow

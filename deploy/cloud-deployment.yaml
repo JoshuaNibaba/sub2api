@@ -9,16 +9,18 @@ server:
 
 application:
   domain: sub.aipcloud.xyz
-  image: sub2api-fork:0.2.17-antigravity-oauth-15512e9d7
+  image: sub2api-fork:0.2.17-fork-patched.11-r4
   image_latest: ghcr.io/joshuanibaba/sub2api:latest
   container_name: sub2api
   listen_port: 8080
-  version: 0.2.17-fork
-  source_commit: 15512e9d7df9efe653227b791f77d22bf952dcf1
+  version: 0.2.17-fork-patched.11-r4
+  source_commit: 0b97785a6473eea6c06f35b7c0c0801d743e4d47
+  source_tree: efb281c552784bfd79257fa2e91ccae9e8ae58a7
+  patch_sha256: 3195df6079d7df5641180d82eed12f0cf291fe20c47d5a39359c81120ef58f6a
   upstream_commit: 060d0160417782cd962a0c7f460f6cd4565d4916
-  deployed_at: "2026-10-17T14:36:38Z"
-  build_directory: /opt/sub2api/upgrades/20261017-antigravity-oauth-15512e9d7
-  backup_directory: /opt/sub2api/backups/pre-antigravity-oauth-20261017T143630Z
+  deployed_at: "2026-10-26T06:34:32.981818+00:00"
+  build_directory: /opt/sub2api/upgrades/patched11r4-20261026T063350Z
+  backup_directory: /opt/sub2api/backups/pre-patched11r4-20261026T063350Z
 
 nginx:
   upstream_host: 127.0.0.1

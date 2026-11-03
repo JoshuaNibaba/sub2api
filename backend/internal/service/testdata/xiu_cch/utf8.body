@@ -1,0 +1,1 @@
+{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"哥 你好 😀 README"}],"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.301.e77; cc_entrypoint=cli; cch=00000;"}],"max_tokens":128000,"metadata":{"user_id":"{\"device_id\":\"d0\",\"account_uuid\":\"a0\",\"session_id\":\"s0\"}"},"stream":true}

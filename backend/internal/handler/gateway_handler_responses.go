@@ -21,6 +21,9 @@ import (
 // This converts Responses API requests to Anthropic format, forwards to Anthropic
 // upstream, and converts responses back to Responses format.
 func (h *GatewayHandler) Responses(c *gin.Context) {
+	if c.Request != nil {
+		c.Request = c.Request.WithContext(service.WithAnthropicLongContextRequest(c.Request.Context()))
+	}
 	streamStarted := false
 
 	requestStart := time.Now()

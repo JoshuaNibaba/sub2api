@@ -87,6 +87,9 @@ func (a *Account) modelRateLimitKeysForRequest(ctx context.Context, requestedMod
 			keys = append(keys, openAIImageGenerationRateLimitKey)
 		}
 	case PlatformAnthropic:
+		if scope := anthropicLongContextRateLimitKey(ctx, modelKey); scope != "" {
+			keys = append(keys, scope)
+		}
 		if isAnthropicFableModel(modelKey) && modelKey != anthropicFableRateLimitKey {
 			keys = append(keys, anthropicFableRateLimitKey)
 		}

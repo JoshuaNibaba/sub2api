@@ -123,6 +123,9 @@ func NewGatewayHandler(
 // Messages handles Claude API compatible messages endpoint
 // POST /v1/messages
 func (h *GatewayHandler) Messages(c *gin.Context) {
+	if c.Request != nil {
+		c.Request = c.Request.WithContext(service.WithAnthropicLongContextRequest(c.Request.Context()))
+	}
 	// 从context获取apiKey和user（ApiKeyAuth中间件已设置）
 	apiKey, ok := middleware2.GetAPIKeyFromContext(c)
 	if !ok {
@@ -286,11 +289,8 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 	parsedReq.GroupID = apiKey.GroupID
 
 	// 计算粘性会话hash
-	parsedReq.SessionContext = &service.SessionContext{
-		ClientIP:  ip.GetClientIP(c),
-		UserAgent: c.GetHeader("User-Agent"),
-		APIKeyID:  apiKey.ID,
-	}
+	parsedReq.SessionContext = gatewaySessionContext(c, apiKey)
+	c.Request = c.Request.WithContext(h.gatewayService.WithClaudeCodeParentRouting(c.Request.Context(), apiKey.GroupID, parsedReq))
 	sessionHash := h.gatewayService.GenerateSessionHash(parsedReq)
 
 	// [DEBUG-STICKY] 打印会话 hash 生成结果
@@ -2133,6 +2133,21 @@ func (h *GatewayHandler) errorResponseWithCode(c *gin.Context, status int, errTy
 	})
 }
 
+// gatewaySessionContext keeps messages and count_tokens on the same authenticated
+// sticky binding, including header-only sessions and auxiliary request isolation.
+func gatewaySessionContext(c *gin.Context, apiKey *service.APIKey) *service.SessionContext {
+	return &service.SessionContext{
+		ClientIP:      ip.GetClientIP(c),
+		UserAgent:     c.GetHeader("User-Agent"),
+		APIKeyID:      apiKey.ID,
+		UserID:        apiKey.UserID,
+		SessionID:     c.GetHeader("X-Claude-Code-Session-Id"),
+		RequestClass:  c.GetHeader("X-Claude-Code-Request-Class"),
+		AgentID:       c.GetHeader("X-Claude-Code-Agent-Id"),
+		ParentAgentID: c.GetHeader("X-Claude-Code-Parent-Agent-Id"),
+	}
+}
+
 // CountTokens handles token counting endpoint
 // POST /v1/messages/count_tokens
 // 特点：校验订阅/余额，但不计算并发、不记录使用量
@@ -2221,11 +2236,8 @@ func (h *GatewayHandler) CountTokens(c *gin.Context) {
 	}
 
 	// 计算粘性会话 hash
-	parsedReq.SessionContext = &service.SessionContext{
-		ClientIP:  ip.GetClientIP(c),
-		UserAgent: c.GetHeader("User-Agent"),
-		APIKeyID:  apiKey.ID,
-	}
+	parsedReq.SessionContext = gatewaySessionContext(c, apiKey)
+	c.Request = c.Request.WithContext(h.gatewayService.WithClaudeCodeParentRouting(c.Request.Context(), apiKey.GroupID, parsedReq))
 	sessionHash := h.gatewayService.GenerateSessionHash(parsedReq)
 
 	// 选择支持该模型的账号
