@@ -463,6 +463,14 @@ type OpsUpstreamErrorEvent struct {
 	Scope  string `json:"scope,omitempty"`
 	Reason string `json:"reason,omitempty"`
 
+	// Decision metadata is stored in the existing JSON array. NextAccountID is
+	// populated only after selection succeeds; deciding to switch is not proof
+	// that another account was selected or that a request was sent to it.
+	RateLimitClass    Anthropic429Class `json:"rate_limit_class,omitempty"`
+	RateLimitEvidence string            `json:"rate_limit_evidence,omitempty"`
+	FailoverDecision  string            `json:"failover_decision,omitempty"`
+	NextAccountID     int64             `json:"next_account_id,omitempty"`
+
 	Message string `json:"message,omitempty"`
 	Detail  string `json:"detail,omitempty"`
 
@@ -471,6 +479,59 @@ type OpsUpstreamErrorEvent struct {
 	// the final client-visible failure; recovered attempts remain provider-health
 	// telemetry and do not count as failed requests.
 	SkipMonitoring bool `json:"-"`
+}
+
+func RecordOpsFailoverDecision(c *gin.Context, account *Account, failoverErr *UpstreamFailoverError, decision string) {
+	if c == nil || account == nil || failoverErr == nil {
+		return
+	}
+	var event *OpsUpstreamErrorEvent
+	if value, ok := c.Get(OpsUpstreamErrorsKey); ok {
+		if events, ok := value.([]*OpsUpstreamErrorEvent); ok {
+			for i := len(events) - 1; i >= 0; i-- {
+				candidate := events[i]
+				if candidate != nil && candidate.AccountID == account.ID && candidate.UpstreamStatusCode == failoverErr.StatusCode && candidate.FailoverDecision == "" {
+					event = candidate
+					break
+				}
+			}
+		}
+	}
+	if event == nil {
+		appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+			Platform: account.Platform, AccountID: account.ID, AccountName: account.Name,
+			ProxyID: opsUpstreamProxyID(account), ProxyName: opsUpstreamProxyName(account),
+			UpstreamStatusCode: failoverErr.StatusCode, Kind: "failover",
+			Message: extractUpstreamErrorMessage(failoverErr.ResponseBody),
+		})
+		events, _ := c.Get(OpsUpstreamErrorsKey)
+		list, ok := events.([]*OpsUpstreamErrorEvent)
+		if !ok || len(list) == 0 {
+			return
+		}
+		event = list[len(list)-1]
+	}
+	event.AccountName = account.Name
+	event.RateLimitClass = failoverErr.Anthropic429Class
+	event.RateLimitEvidence = failoverErr.Anthropic429Evidence
+	event.FailoverDecision = decision
+}
+
+func RecordOpsFailoverSelection(c *gin.Context, accountID int64) {
+	if c == nil || accountID <= 0 {
+		return
+	}
+	value, _ := c.Get(OpsUpstreamErrorsKey)
+	events, _ := value.([]*OpsUpstreamErrorEvent)
+	for i := len(events) - 1; i >= 0; i-- {
+		event := events[i]
+		if event != nil && event.FailoverDecision != "" {
+			if event.NextAccountID == 0 && (event.FailoverDecision == "switch_account" || event.FailoverDecision == "retry_same_account") {
+				event.NextAccountID = accountID
+			}
+			return
+		}
+	}
 }
 
 const (

@@ -123,13 +123,14 @@ func effectiveSameAccountRetryLimit(failoverErr *service.UpstreamFailoverError, 
 
 // FailoverState 跨循环迭代共享的 failover 状态
 type FailoverState struct {
-	SwitchCount           int
-	MaxSwitches           int
-	FailedAccountIDs      map[int64]struct{}
-	SameAccountRetryCount map[int64]int
-	LastFailoverErr       *service.UpstreamFailoverError
-	ForceCacheBilling     bool
-	hasBoundSession       bool
+	anthropicNonQuota429Accounts map[int64]struct{}
+	SwitchCount                  int
+	MaxSwitches                  int
+	FailedAccountIDs             map[int64]struct{}
+	SameAccountRetryCount        map[int64]int
+	LastFailoverErr              *service.UpstreamFailoverError
+	ForceCacheBilling            bool
+	hasBoundSession              bool
 
 	// profitVetoedAccountIDs 记录被分组利润门终检否决的账号，是 FailedAccountIDs
 	// 的子集。之所以单独维护：HandleSelectionExhausted 的 503 退避分支会清空
@@ -208,6 +209,22 @@ func (s *FailoverState) HandleFailoverError(
 		return FailoverExhausted
 	}
 
+	// Confirmed non-quota and unknown Anthropic OAuth 429s share one switch.
+	// Explicit quota errors retain ordinary failover and do not consume this budget.
+	if platform == service.PlatformAnthropic && failoverErr.IsBoundedAnthropic429() {
+		failoverErr.RetryableOnSameAccount = false
+		if s.anthropicNonQuota429Accounts == nil {
+			s.anthropicNonQuota429Accounts = make(map[int64]struct{})
+		}
+		s.anthropicNonQuota429Accounts[accountID] = struct{}{}
+		if len(s.anthropicNonQuota429Accounts) >= 2 || s.SwitchCount >= s.MaxSwitches {
+			failoverErr.Anthropic429Terminal = true
+			logger.FromContext(ctx).Warn("gateway.anthropic_429_terminal", zap.Int64("account_id", accountID), zap.Int("upstream_status", failoverErr.StatusCode), zap.Int("client_status", http.StatusBadRequest), zap.String("classification", string(failoverErr.Anthropic429Class)))
+			s.FailedAccountIDs[accountID] = struct{}{}
+			return FailoverExhausted
+		}
+	}
+
 	// 同账号重试不算切换账号，粘性会话仅在实际切换时强制缓存计费。
 	retryCount := s.SameAccountRetryCount[accountID]
 	sameAccountRetry := sameAccountRetryAllowed(failoverErr, retryCount, retryLimit)
@@ -266,6 +283,23 @@ func (s *FailoverState) HandleFailoverError(
 	return FailoverContinue
 }
 
+// HandleFailoverErrorWithOps retains the decision on the existing request-local
+// upstream event. Logging cannot change the retry decision or add network I/O.
+func (s *FailoverState) HandleFailoverErrorWithOps(ctx context.Context, c *gin.Context, gatewayService TempUnscheduler, account *service.Account, retryLimit int, failoverErr *service.UpstreamFailoverError) FailoverAction {
+	action := s.HandleFailoverError(ctx, gatewayService, account.ID, account.Platform, retryLimit, failoverErr)
+	decision := "exhausted"
+	if action == FailoverCanceled {
+		decision = "canceled"
+	} else if action == FailoverContinue {
+		decision = "switch_account"
+		if _, failed := s.FailedAccountIDs[account.ID]; !failed {
+			decision = "retry_same_account"
+		}
+	}
+	service.RecordOpsFailoverDecision(c, account, failoverErr, decision)
+	return action
+}
+
 // HandleSelectionExhausted 处理选号失败（所有候选账号都在排除列表中）时的退避重试决策。
 // 针对 Antigravity 单账号分组的 503 (MODEL_CAPACITY_EXHAUSTED) 场景：
 // 清除排除列表、等待退避后重新选号。
@@ -278,6 +312,11 @@ func (s *FailoverState) HandleSelectionExhausted(ctx context.Context) FailoverAc
 	// 不代表账号耗尽，直接按取消终止。
 	if ctx.Err() != nil {
 		return FailoverCanceled
+	}
+
+	if s.LastFailoverErr.IsBoundedAnthropic429() {
+		s.LastFailoverErr.Anthropic429Terminal = true
+		return FailoverExhausted
 	}
 
 	if s.LastFailoverErr != nil &&

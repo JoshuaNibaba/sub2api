@@ -608,6 +608,8 @@ func sanitizeOpsUpstreamErrors(entry *OpsInsertErrorLogInput) error {
 		out.Stage = truncateString(strings.TrimSpace(out.Stage), 64)
 		out.Scope = truncateString(strings.TrimSpace(out.Scope), 64)
 		out.Reason = truncateString(strings.TrimSpace(out.Reason), 128)
+		out.RateLimitEvidence = truncateString(strings.TrimSpace(out.RateLimitEvidence), 128)
+		out.FailoverDecision = truncateString(strings.TrimSpace(out.FailoverDecision), 32)
 
 		if out.AccountID < 0 {
 			out.AccountID = 0

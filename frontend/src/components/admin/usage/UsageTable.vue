@@ -50,6 +50,9 @@
 
         <template #cell-account="{ row }">
           <span class="text-sm text-gray-900 dark:text-white">{{ row.account?.name || '-' }}</span>
+          <button v-if="showFailoverRecords" type="button" class="mt-1 block text-xs text-primary-600 hover:underline dark:text-primary-400" @click="emit('failoverClick', row)">
+            {{ t('admin.failover.view') }}
+          </button>
         </template>
 
         <template #cell-model="{ row }">
@@ -601,6 +604,7 @@ interface Props {
   showUpstreamEndpoint?: boolean
   /** 嵌入统一卡片内使用：去掉自身卡片外观 */
   flat?: boolean
+  showFailoverRecords?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -616,6 +620,7 @@ const emit = defineEmits<{
   userClick: [userID: number, email?: string]
   sort: [key: string, order: 'asc' | 'desc']
   ipGeoBatchFailed: []
+  failoverClick: [log: AdminUsageLog]
 }>()
 const { t } = useI18n()
 const appStore = useAppStore()

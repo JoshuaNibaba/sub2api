@@ -17,7 +17,6 @@ package service
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"strings"
 	"unicode/utf16"
 )
 
@@ -30,22 +29,18 @@ const xiuFingerprintMaxIndex = 20
 func xiuComputeClaudeCodeFingerprint(body []byte, version string) string {
 	units := xiuUTF16Prefix(extractFirstUserText(body), xiuFingerprintMaxIndex+1)
 
-	var chars strings.Builder
+	chars := make([]uint16, 0, len(xiuFingerprintIndices))
 	for _, i := range xiuFingerprintIndices {
 		if i >= len(units) {
-			chars.WriteByte('0')
-			continue
-		}
-		u := units[i]
-		if u >= 0xD800 && u <= 0xDFFF {
-			// 孤立代理项：JS 保留半个，Node 入 sha256 的 utf8 编码把它替换成 U+FFFD。
-			chars.WriteRune('\uFFFD')
+			chars = append(chars, '0')
 		} else {
-			chars.WriteRune(rune(u))
+			chars = append(chars, units[i])
 		}
 	}
+	// Join sampled code units before UTF-8 encoding, as JavaScript does.
+	// Separated surrogate halves may form a valid pair after sampling.
 
-	sum := sha256.Sum256([]byte(fingerprintSalt + chars.String() + version))
+	sum := sha256.Sum256([]byte(fingerprintSalt + string(utf16.Decode(chars)) + version))
 	return hex.EncodeToString(sum[:])[:3]
 }
 

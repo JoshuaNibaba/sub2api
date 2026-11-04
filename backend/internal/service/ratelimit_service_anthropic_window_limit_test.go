@@ -278,8 +278,8 @@ func TestHandleUpstreamError_AnthropicAccountWindowStillWinsOver7dOi(t *testing.
 	require.Equal(t, anthropicFableRateLimitKey, repo.lastModelRateLimitScope)
 }
 
-func TestHandleUpstreamError_Anthropic429Without7dOiKeepsLegacyBehavior(t *testing.T) {
-	// 无 7d_oi 头、5h/7d 均未超限的 429：保持旧行为（按较早 reset 标记账号限流）。
+func TestHandleUpstreamError_Anthropic429WithoutExhaustedWindowUsesShortCooldown(t *testing.T) {
+	// 窗口明确 allowed：未来 reset 不是额度耗尽证据，只能短时回避。
 	now := time.Now()
 	reset5h := now.Add(2 * time.Hour).Truncate(time.Second)
 	reset7d := now.Add(80 * time.Hour).Truncate(time.Second)
@@ -300,6 +300,7 @@ func TestHandleUpstreamError_Anthropic429Without7dOiKeepsLegacyBehavior(t *testi
 
 	require.Zero(t, repo.modelRateLimitCalls, "no 7d_oi signal → no model rate limit")
 	require.Equal(t, 1, repo.rateLimitCalls)
-	require.Equal(t, reset5h, repo.lastRateLimitReset, "legacy path picks the sooner reset")
-	require.Equal(t, 1, repo.sessionWindowCalls)
+	require.True(t, repo.lastRateLimitReset.After(now))
+	require.True(t, repo.lastRateLimitReset.Before(now.Add(time.Minute)), "allowed windows must not borrow a multi-hour quota reset")
+	require.Zero(t, repo.sessionWindowCalls, "transient 429 must not mark the quota window rejected")
 }

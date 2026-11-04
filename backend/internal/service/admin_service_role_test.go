@@ -4,8 +4,10 @@ package service
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/stretchr/testify/require"
 )
@@ -181,4 +183,18 @@ func TestAdminService_UpdateUser_DisableSuperAdminAllowedWhenOthersActive(t *tes
 	require.NoError(t, err)
 	require.Equal(t, StatusDisabled, updated.Status)
 	require.Equal(t, 1, repo.listCalls)
+}
+
+// The fork protects super administrators while allowing authorized staff management.
+func TestAdminService_UpdateUser_SuperAdminGuardsAreClientErrors(t *testing.T) {
+	base := &userRepoStub{user: &User{ID: 42, Email: "a@example.com", Role: RoleSuperAdmin, Status: StatusActive}}
+	repo := &roleGuardUserRepoStub{rpmUserRepoStub: &rpmUserRepoStub{userRepoStub: base}, adminTotal: 1}
+	svc := &adminServiceImpl{userRepo: repo, redeemCodeRepo: &redeemRepoStub{}}
+	_, err := svc.UpdateUser(context.Background(), 42, &UpdateUserInput{Status: StatusDisabled})
+	require.Equal(t, http.StatusBadRequest, infraerrors.Code(err))
+	require.Equal(t, "ADMIN_DISABLE_FORBIDDEN", infraerrors.Reason(err))
+	_, err = svc.UpdateUser(context.Background(), 42, &UpdateUserInput{Role: RoleUser})
+	require.Equal(t, http.StatusBadRequest, infraerrors.Code(err))
+	require.Equal(t, "LAST_ADMIN_DEMOTE_FORBIDDEN", infraerrors.Reason(err))
+	require.Nil(t, repo.lastUpdated)
 }
