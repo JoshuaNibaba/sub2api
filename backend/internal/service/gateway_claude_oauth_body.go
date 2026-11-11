@@ -390,6 +390,11 @@ func (s *GatewayService) applyClaudeCodeOAuthMimicryToBody(
 	if account == nil || !account.IsOAuth() || len(body) == 0 {
 		return body
 	}
+	if xiuSemanticMimicEnabled(account) {
+		// OpenAI compatibility paths use the same semantic-safe identity layer as
+		// native /v1/messages requests. Do not reconstruct a Claude Code prompt.
+		return s.xiuApplySemanticMimicBody(ctx, c, account, body, model)
+	}
 
 	systemPromptInjectionEnabled, systemPrompt, systemPromptBlocks := s.claudeOAuthSystemPromptInjectionSettings(ctx)
 	if systemPromptInjectionEnabled {

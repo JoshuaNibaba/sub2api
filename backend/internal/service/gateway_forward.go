@@ -211,7 +211,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 
 	shouldMimicClaudeCode := account.IsOAuth() && !isClaudeCode
 
-	if shouldMimicClaudeCode {
+	if shouldMimicClaudeCode && !xiuSemanticMimicEnabled(account) {
 		// 与 Parrot 对齐：OAuth 账号无条件重写 system（即使客户端已发了 Claude Code
 		// 风格的 system prompt）。原因：第三方工具（opencode 等）会发 "You are Claude
 		// Code..." system prompt 但缺少 billing attribution block，导致 Anthropic
@@ -265,14 +265,24 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 			}
 		}
 	}
+	if shouldMimicClaudeCode && xiuSemanticMimicEnabled(account) {
+		// Semantic-safe CC identity: replace only the internal attribution block
+		// and add stable metadata when absent. The original system, messages,
+		// tools, thinking and generation controls remain unchanged.
+		if err := replaceBody(s.xiuApplySemanticMimicBody(ctx, c, account, body, reqModel)); err != nil {
+			return nil, err
+		}
+	}
 
 	// 客户端 dateline 归一化：仅对 Anthropic OAuth/SetupToken 账号生效。
 	// 抹除 "Today's date is …" 语句里可能被注入的隐写指纹（4 种撇号 × 2 种日期
 	// 分隔符），还原为 ASCII 撇号 + "-" 分隔符。运行在 mimicry 分支之外，
 	// 保证真实 Claude Code 客户端注入的指纹同样被清洗。
-	if next, ok := s.normalizeClientDatelineIfEnabled(ctx, account, body); ok {
-		if err := replaceBody(next); err != nil {
-			return nil, err
+	if !xiuSemanticMimicEnabled(account) {
+		if next, ok := s.normalizeClientDatelineIfEnabled(ctx, account, body); ok {
+			if err := replaceBody(next); err != nil {
+				return nil, err
+			}
 		}
 	}
 
