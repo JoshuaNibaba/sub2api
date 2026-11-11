@@ -63,6 +63,9 @@ func (r *anthropic429Repo) UpdateSessionWindow(context.Context, int64, *time.Tim
 	r.windows++
 	return nil
 }
+func (r *anthropic429Repo) UpdateExtra(context.Context, int64, map[string]any) error {
+	return nil
+}
 
 func TestAnthropicTransient429DoesNotUseQuotaReset(t *testing.T) {
 	headers := make(http.Header)
