@@ -11,20 +11,20 @@ application:
   domain: sub.aipcloud.xyz
   deployment_target: local-docker-compose
   compose_directory: /opt/sub2api
-  image: sub2api-fork:0.2.19-fork-patched.11-r5
+  image: sub2api-fork:0.2.21-fork-patched.11-r6
   image_latest: ghcr.io/joshuanibaba/sub2api:latest
   container_name: sub2api
   listen_port: 8080
-  version: 0.2.19-fork-patched.11-r5
-  source_commit: d9c1fc23ca44333524338b0a84d687c34411386b
-  source_tree: 8c69d16307826468243eb1eb5c5765f9b9ba104d
+  version: 0.2.21-fork-patched.11-r6
+  source_commit: 3be6c20305dbcfc2fdb3b10c8df06e65d44f49fa
+  source_tree: 268d9993737eb021b894099f0765da98c1020c51
   build_type: fork
-  binary_sha256: 029f4b8a7758e9b46adc7dc7da19fc01b184f859e286e81c1f66017d2da28053
-  image_id: sha256:38812ad56fc0c83641691b9922eed2231cecfa7a9536dbaf8fbf24c6eeb3ae00
-  upstream_commit: 4a4a83ee5ec86b19d3a2dd9b6471de5128963bec
-  deployed_at: "2026-11-04T02:28:29.846085353Z"
-  build_directory: /opt/sub2api/upgrades/upstream019-20261104T021241Z
-  backup_directory: /opt/sub2api/backups/pre-upstream019-20261104T021241Z
+  binary_sha256: 72e234ed11f9990beda1dcb72ccba914dd8b41bb4e6d58b08e060ca0773d36e7
+  image_id: sha256:e2588ac2a447021c62424951ebe53a637b8938891b04d8ef045401808ba0a52b
+  upstream_commit: 530c5e3a4f9c73ca2b0881191d0ef8e0d82c5484
+  deployed_at: "2026-11-11T05:52:07.515685548Z"
+  build_directory: /home/orca/projects/sub2api
+  backup_directory: /opt/sub2api/backups/pre-upstream-main-20261111T051716Z
 
 nginx:
   upstream_host: 127.0.0.1
