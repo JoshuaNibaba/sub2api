@@ -20,6 +20,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const claudeCodeCompactPreamble = "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\n"
+
 type anthropicCacheControlPayload struct {
 	Type string `json:"type"`
 	TTL  string `json:"ttl,omitempty"`
