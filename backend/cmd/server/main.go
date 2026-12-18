@@ -144,9 +144,8 @@ func runMainServer() {
 	}
 
 	buildInfo := handler.BuildInfo{
-		Version:     Version,
-		BaseVersion: strings.TrimSpace(embeddedVersion),
-		BuildType:   BuildType,
+		Version:   Version,
+		BuildType: BuildType,
 	}
 
 	app, err := initializeApplication(buildInfo)

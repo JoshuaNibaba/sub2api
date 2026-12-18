@@ -462,9 +462,6 @@ func (h *OpsHandler) ListUpstreamErrors(c *gin.Context) {
 	}
 
 	filter := &service.OpsErrorLogFilter{Page: page, PageSize: pageSize}
-	if !applyOpsExactCorrelationFilters(c, filter) {
-		return
-	}
 	if !startTime.IsZero() {
 		filter.StartTime = &startTime
 	}
@@ -539,32 +536,6 @@ func (h *OpsHandler) ListUpstreamErrors(c *gin.Context) {
 		return
 	}
 	response.Paginated(c, result.Errors, int64(result.Total), result.Page, result.PageSize)
-}
-
-// Exact keys are necessary for usage-log drill-down. A free-text search can
-// match another request's message and must never be used for correlation.
-func applyOpsExactCorrelationFilters(c *gin.Context, filter *service.OpsErrorLogFilter) bool {
-	for _, key := range []string{"request_id", "client_request_id"} {
-		value := strings.TrimSpace(c.Query(key))
-		if len(value) > 64 || strings.ContainsAny(value, "\r\n\x00") {
-			response.BadRequest(c, "Invalid "+key)
-			return false
-		}
-		if key == "request_id" {
-			filter.RequestID = value
-		} else {
-			filter.ClientRequestID = value
-		}
-	}
-	if value := strings.TrimSpace(c.Query("api_key_id")); value != "" {
-		id, err := strconv.ParseInt(value, 10, 64)
-		if err != nil || id <= 0 {
-			response.BadRequest(c, "Invalid api_key_id")
-			return false
-		}
-		filter.APIKeyID = &id
-	}
-	return true
 }
 
 // GetUpstreamError returns upstream error detail.

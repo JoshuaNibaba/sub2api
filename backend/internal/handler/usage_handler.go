@@ -50,6 +50,7 @@ type UsageHandler struct {
 	apiKeyService  *service.APIKeyService
 	opsService     *service.OpsService
 	settingService *service.SettingService
+	channelService *service.ChannelService
 }
 
 // NewUsageHandler creates a new UsageHandler
@@ -58,13 +59,49 @@ func NewUsageHandler(
 	apiKeyService *service.APIKeyService,
 	opsService *service.OpsService,
 	settingService *service.SettingService,
+	channelService *service.ChannelService,
 ) *UsageHandler {
 	return &UsageHandler{
 		usageService:   usageService,
 		apiKeyService:  apiKeyService,
 		opsService:     opsService,
 		settingService: settingService,
+		channelService: channelService,
 	}
+}
+
+// userUsageLogs 将使用记录转换为普通用户 DTO。对于所属渠道开启了
+// "向用户显示实际响应模型"的记录，额外填充 response_model。
+// 渠道开关一次性从渠道内存缓存中批量读取，不产生额外数据库查询。
+func (h *UsageHandler) userUsageLogs(c *gin.Context, records []service.UsageLog) []dto.UsageLog {
+	var exposed map[int64]bool
+	if h.channelService != nil && len(records) > 0 {
+		seen := make(map[int64]struct{}, 2)
+		ids := make([]int64, 0, 2)
+		for i := range records {
+			if records[i].ChannelID == nil {
+				continue
+			}
+			id := *records[i].ChannelID
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			ids = append(ids, id)
+		}
+		exposed = h.channelService.ResponseModelExposedChannels(c.Request.Context(), ids)
+	}
+
+	acceptLanguage := c.GetHeader("Accept-Language")
+	out := make([]dto.UsageLog, 0, len(records))
+	for i := range records {
+		item := dto.UsageLogFromService(&records[i]).Localized(acceptLanguage)
+		if records[i].ChannelID != nil && exposed[*records[i].ChannelID] {
+			item.ApplyResponseModel(&records[i])
+		}
+		out = append(out, *item)
+	}
+	return out
 }
 
 func (h *UsageHandler) parseUserUsageFilters(c *gin.Context, requireRange bool) (*userUsageFilters, bool) {
@@ -252,59 +289,12 @@ func (h *UsageHandler) List(c *gin.Context) {
 		return
 	}
 
-	out := make([]dto.UsageLog, 0, len(records))
-	for i := range records {
-		out = append(out, *dto.UsageLogFromService(&records[i]).Localized(c.GetHeader("Accept-Language")))
-	}
-	response.Paginated(c, out, result.Total, page, pageSize)
-}
-
-// ListScoped is the enterprise/restricted-admin request history view. It
-// keeps the current-user ownership filter from List and adds only the selected
-// account's redacted identity so callers can verify which pool account handled
-// their request.
-func (h *UsageHandler) ListScoped(c *gin.Context) {
-	page, pageSize := response.ParsePagination(c)
-	parsed, ok := h.parseUserUsageFilters(c, false)
-	if !ok {
-		return
-	}
-	params := pagination.PaginationParams{
-		Page:      page,
-		PageSize:  pageSize,
-		SortBy:    c.DefaultQuery("sort_by", "created_at"),
-		SortOrder: c.DefaultQuery("sort_order", "desc"),
-	}
-	records, result, err := h.usageService.ListWithFilters(c.Request.Context(), params, parsed.Filters)
-	if err != nil {
-		response.ErrorFrom(c, err)
-		return
-	}
-	subject, _ := middleware2.GetAuthSubjectFromContext(c)
-	out := make([]dto.ScopedUsageLog, 0, len(records))
-	for i := range records {
-		if item := dto.ScopedUsageLogFromService(&records[i], subject.UserID); item != nil {
-			out = append(out, *item)
-		}
-	}
-	response.Paginated(c, out, result.Total, page, pageSize)
+	response.Paginated(c, h.userUsageLogs(c, records), result.Total, page, pageSize)
 }
 
 // ListErrors handles listing the current user's failed requests (redacted).
 // GET /api/v1/usage/errors
 func (h *UsageHandler) ListErrors(c *gin.Context) {
-	h.listErrors(c, true)
-}
-
-// ListEnterpriseErrors lists the current enterprise user's own redacted
-// errors. Its explicit enterprise permission replaces the general user-facing
-// feature switch, while ownership scoping and response redaction remain the
-// same as ListErrors.
-func (h *UsageHandler) ListEnterpriseErrors(c *gin.Context) {
-	h.listErrors(c, false)
-}
-
-func (h *UsageHandler) listErrors(c *gin.Context, requireUserVisibilitySetting bool) {
 	subject, ok := middleware2.GetAuthSubjectFromContext(c)
 	if !ok {
 		response.Unauthorized(c, "User not authenticated")
@@ -312,7 +302,7 @@ func (h *UsageHandler) listErrors(c *gin.Context, requireUserVisibilitySetting b
 	}
 
 	// Visibility switch (fail-closed). Defense-in-depth: frontend also hides the tab.
-	if requireUserVisibilitySetting && (h.settingService == nil || !h.settingService.IsUserErrorViewAllowed(c.Request.Context())) {
+	if h.settingService == nil || !h.settingService.IsUserErrorViewAllowed(c.Request.Context()) {
 		response.Forbidden(c, "Error requests view is disabled")
 		return
 	}
@@ -443,7 +433,7 @@ func (h *UsageHandler) GetByID(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, dto.UsageLogFromService(record).Localized(c.GetHeader("Accept-Language")))
+	response.Success(c, &h.userUsageLogs(c, []service.UsageLog{*record})[0])
 }
 
 // Stats handles getting usage statistics
@@ -460,6 +450,9 @@ func (h *UsageHandler) Stats(c *gin.Context) {
 		return
 	}
 	stats.TotalAccountCost = nil
+	for i := range stats.Endpoints {
+		stats.Endpoints[i].AccountCost = 0
+	}
 	stats.UpstreamEndpoints = nil
 	stats.EndpointPaths = nil
 

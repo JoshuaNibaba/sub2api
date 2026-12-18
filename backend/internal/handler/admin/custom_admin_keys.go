@@ -14,7 +14,7 @@ func requireAdminKeyJWT(c *gin.Context) bool {
 		return false
 	}
 	role, ok := middleware.GetUserRoleFromContext(c)
-	if !ok || !service.HasPermission(role, service.PermissionAdminSettingsWrite) {
+	if !ok || role != "admin" {
 		response.Error(c, 403, "需要管理员权限")
 		return false
 	}

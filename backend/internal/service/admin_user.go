@@ -111,12 +111,10 @@ func normalizeUserRole(role, fallback string) (string, error) {
 	if role == "" {
 		return fallback, nil
 	}
-	switch role {
-	case RoleSuperAdmin, RoleAdmin, RoleUser, RoleEnterpriseUser:
-		return role, nil
-	default:
-		return "", fmt.Errorf("invalid role: %q (must be one of %s, %s, %s, %s)", role, RoleSuperAdmin, RoleAdmin, RoleUser, RoleEnterpriseUser)
+	if role != RoleAdmin && role != RoleUser {
+		return "", fmt.Errorf("invalid role: %q (must be %s or %s)", role, RoleAdmin, RoleUser)
 	}
+	return role, nil
 }
 
 func (s *adminServiceImpl) CreateUser(ctx context.Context, input *CreateUserInput) (*User, error) {
@@ -127,7 +125,7 @@ func (s *adminServiceImpl) CreateUser(ctx context.Context, input *CreateUserInpu
 		balance = s.settingService.GetDefaultBalance(ctx)
 	}
 
-	// 角色可由管理员在创建时指定；未提供时默认 user。
+	// 角色可由管理员在创建时指定(admin/user);未提供时默认 user。
 	role, err := normalizeUserRole(input.Role, RoleUser)
 	if err != nil {
 		return nil, err
@@ -153,43 +151,43 @@ func (s *adminServiceImpl) CreateUser(ctx context.Context, input *CreateUserInpu
 		return nil, err
 	}
 	// 创建管理员属权限敏感操作，落审计日志（含操作者），便于事后追溯。
-	if user.IsAdmin() {
+	if user.Role == RoleAdmin {
 		logger.LegacyPrintf("service.admin", "audit: admin user created actor_admin_id=%d target_user_id=%d",
 			input.ActorAdminID, user.ID)
 	}
 	s.assignDefaultSubscriptions(ctx, user.ID)
+	s.assignDefaultPlatformQuotas(ctx, user)
 	return user, nil
 }
 
-// ensureNotLastSuperAdmin 降级超级管理员前确认系统中仍存在其他超级管理员，防止零超管锁死。
+func (s *adminServiceImpl) assignDefaultPlatformQuotas(ctx context.Context, user *User) {
+	if user == nil || user.Role != RoleUser || s.settingService == nil || s.userPlatformQuotaRepo == nil {
+		return
+	}
+	quotas, err := s.settingService.GetDefaultPlatformQuotas(ctx)
+	if err != nil {
+		logger.LegacyPrintf("service.admin", "failed to load default platform quotas: user_id=%d err=%v", user.ID, err)
+		return
+	}
+	if err := snapshotUserPlatformQuotaDefaults(ctx, s.userPlatformQuotaRepo, user.ID, quotas); err != nil {
+		logger.LegacyPrintf("service.admin", "failed to snapshot default platform quotas: user_id=%d err=%v (fail-open)", user.ID, err)
+	}
+}
+
+// ensureNotLastAdmin 降级管理员前确认系统中仍存在其他管理员，防止零 admin 锁死。
 // 注：读取与写入之间存在竞态窗口，极端并发下仍可能双双降级；作为后台低频操作
 // 的兜底保护足够，彻底防护需依赖数据库层约束。
-func (s *adminServiceImpl) ensureNotLastSuperAdmin(ctx context.Context) error {
+func (s *adminServiceImpl) ensureNotLastAdmin(ctx context.Context) error {
 	noSubs := false
 	_, result, err := s.userRepo.ListWithFilters(ctx,
 		pagination.PaginationParams{Page: 1, PageSize: 1},
-		UserListFilters{Role: RoleSuperAdmin, IncludeSubscriptions: &noSubs},
+		UserListFilters{Role: RoleAdmin, IncludeSubscriptions: &noSubs},
 	)
 	if err != nil {
 		return fmt.Errorf("count admin users: %w", err)
 	}
 	if result == nil || result.Total <= 1 {
-		return infraerrors.BadRequest("LAST_ADMIN_DEMOTE_FORBIDDEN", "cannot demote the last super admin user")
-	}
-	return nil
-}
-
-func (s *adminServiceImpl) ensureNotLastActiveSuperAdmin(ctx context.Context) error {
-	noSubs := false
-	_, result, err := s.userRepo.ListWithFilters(ctx,
-		pagination.PaginationParams{Page: 1, PageSize: 1},
-		UserListFilters{Role: RoleSuperAdmin, Status: StatusActive, IncludeSubscriptions: &noSubs},
-	)
-	if err != nil {
-		return fmt.Errorf("count active super admin users: %w", err)
-	}
-	if result == nil || result.Total <= 1 {
-		return infraerrors.BadRequest("ADMIN_DISABLE_FORBIDDEN", "cannot disable the last active super admin user")
+		return infraerrors.BadRequest("LAST_ADMIN_DEMOTE_FORBIDDEN", "cannot demote the last admin user")
 	}
 	return nil
 }
@@ -226,12 +224,9 @@ func (s *adminServiceImpl) UpdateUser(ctx context.Context, id int64, input *Upda
 		return nil, err
 	}
 
-	// 防锁死保护：不允许禁用系统中最后一个启用中的超级管理员。
-	// 谁有权禁用管理员账号（仅超级管理员、且不能禁用自己）由 handler 校验。
-	if user.IsSuperAdmin() && input.Status == StatusDisabled && user.Status != StatusDisabled {
-		if err := s.ensureNotLastActiveSuperAdmin(ctx); err != nil {
-			return nil, err
-		}
+	// Protect admin users: cannot disable admin accounts
+	if user.Role == "admin" && input.Status == "disabled" {
+		return nil, infraerrors.BadRequest("ADMIN_DISABLE_FORBIDDEN", "cannot disable admin user; change the role to user first")
 	}
 
 	oldConcurrency := user.Concurrency
@@ -269,15 +264,16 @@ func (s *adminServiceImpl) UpdateUser(ctx context.Context, id int64, input *Upda
 		fields.Status = true
 	}
 
-	// 角色变更；空字符串表示不修改。
+	// 角色变更(admin/user);空字符串表示不修改。
 	if input.Role != "" {
 		role, err := normalizeUserRole(input.Role, user.Role)
 		if err != nil {
 			return nil, err
 		}
-		// 防锁死保护：不允许降级系统中最后一个超级管理员。
-		if user.IsSuperAdmin() && role != RoleSuperAdmin {
-			if err := s.ensureNotLastSuperAdmin(ctx); err != nil {
+		// 防锁死保护：不允许降级系统中最后一个管理员（自我降级已在 handler 层拦截，
+		// 此处兜底覆盖跨管理员互降导致零 admin 的场景）。
+		if user.Role == RoleAdmin && role == RoleUser {
+			if err := s.ensureNotLastAdmin(ctx); err != nil {
 				return nil, err
 			}
 		}
@@ -381,7 +377,7 @@ func (s *adminServiceImpl) DeleteUser(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	if user.IsAdmin() {
+	if user.Role == "admin" {
 		return infraerrors.BadRequest("ADMIN_DELETE_FORBIDDEN", "cannot delete admin user; change the role to user first")
 	}
 

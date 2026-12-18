@@ -23,6 +23,8 @@ export type OpsUpstreamErrorEvent = {
   kind?: string
   message?: string
   detail?: string
+  /** 本次尝试实际发给上游的身份上报请求头（请求头覆写变量生成），键为小写头名 */
+  reported_headers?: Record<string, string>
 }
 
 export interface OpsDashboardOverview {
@@ -1103,8 +1105,6 @@ export type OpsErrorListQueryParams = {
   account_id?: number | null
   user_id?: number
   api_key_id?: number
-  request_id?: string
-  client_request_id?: string
   // 模型过滤：后端以 COALESCE(requested_model, model) 精确匹配（admin 路径）。
   model?: string
 

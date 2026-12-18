@@ -42,12 +42,6 @@ var headerWireCasing = map[string]string{
 	"x-claude-code-session-id": "X-Claude-Code-Session-Id",
 	"x-client-request-id":      "x-client-request-id",
 	"content-length":           "content-length",
-
-	// xiu: 2.1.301 抓包新增的几个，线上都是全小写（见 PATCHES.md）
-	"x-claude-code-request-class":       "x-claude-code-request-class",
-	"x-claude-code-prompt-id":           "x-claude-code-prompt-id",
-	"x-claude-code-prev-tool-durations": "x-claude-code-prev-tool-durations",
-	"anthropic-dispatch-id":             "anthropic-dispatch-id",
 }
 
 // headerWireOrder 定义真实 Claude CLI 发送 header 的顺序（基于抓包）。

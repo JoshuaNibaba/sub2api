@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -112,13 +113,11 @@ func TestBuildOAuthRequest_BillingMatchesWireUserAgent(t *testing.T) {
 			mimic     bool
 			identity  bool
 			disableFP bool
-			optOut    bool
 		}{
 			{name: "mimic_overrides_cached_version", mimic: true, identity: true},
 			{name: "mimic_without_identity", mimic: true},
 			{name: "mimic_with_fingerprint_disabled", mimic: true, identity: true, disableFP: true},
-			{name: "native_aligns_profile_version", identity: true},
-			{name: "passthrough_uses_cached_version", identity: true, optOut: true},
+			{name: "passthrough_uses_cached_version", identity: true},
 		} {
 			t.Run(endpoint+"/"+tc.name, func(t *testing.T) {
 				resetGatewayForwardingSettingsCacheForTest(t)
@@ -144,9 +143,6 @@ func TestBuildOAuthRequest_BillingMatchesWireUserAgent(t *testing.T) {
 					}}, cfg)
 				}
 				account := &Account{ID: 1, Platform: PlatformAnthropic, Type: AccountTypeOAuth}
-				if tc.optOut {
-					account.Extra = map[string]any{"xiu_identity_enabled": false}
-				}
 				var req *http.Request
 				var wireBody []byte
 				if endpoint == "messages" {
@@ -159,14 +155,14 @@ func TestBuildOAuthRequest_BillingMatchesWireUserAgent(t *testing.T) {
 				require.NoError(t, err)
 				defer func() { require.NoError(t, req.Body.Close()) }()
 				wantUA := cachedUA
-				if tc.mimic || !tc.optOut {
-					wantUA = xiuInferenceUserAgent(xiuDefaultCLIProfile())
+				if tc.mimic {
+					wantUA = claude.DefaultHeaders()["User-Agent"]
 				}
 				require.Equal(t, wantUA, getHeaderRaw(req.Header, "User-Agent"))
 				version := ExtractCLIVersion(wantUA)
 				require.Contains(t, gjson.GetBytes(wireBody, "system.0.text").String(),
 					"cc_version="+version+"."+computeClaudeCodeFingerprint(wireBody, version)+";")
-				if !tc.mimic && tc.optOut {
+				if !tc.mimic {
 					// Independently calculated with Node.js for the cached 2.9.0 UA.
 					require.Contains(t, gjson.GetBytes(wireBody, "system.0.text").String(), "cc_version=2.9.0.ac8;")
 				}

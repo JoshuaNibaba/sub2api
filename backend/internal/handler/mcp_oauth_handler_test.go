@@ -371,8 +371,6 @@ func TestMCPOAuthHandlerAdminDecisionGatesBeforePersistence(t *testing.T) {
 		{name: "non-admin", role: service.RoleUser, totp: true, granted: true, status: 403, marker: "Only administrators"},
 		{name: "missing role", totp: true, granted: true, status: 403, marker: "Only administrators"},
 		{name: "TOTP disabled", role: service.RoleAdmin, status: 403, marker: "STEP_UP_TOTP_NOT_ENABLED"},
-		{name: "super admin requires TOTP", role: service.RoleSuperAdmin, status: 403, marker: "STEP_UP_TOTP_NOT_ENABLED"},
-		{name: "enterprise user rejected", role: service.RoleEnterpriseUser, status: 403, marker: "Only administrators"},
 		{name: "no recent grant", role: service.RoleAdmin, totp: true, status: 403, marker: "STEP_UP_REQUIRED"},
 		{name: "step-up unavailable", role: service.RoleAdmin, totp: true, cacheErr: errors.New("cache unavailable"), status: 503, marker: "STEP_UP_UNAVAILABLE"},
 		{name: "admin API key", role: service.RoleAdmin, authMethod: service.AuditAuthMethodAdminAPIKey, totp: true, granted: true, status: 403, marker: "STEP_UP_ADMIN_API_KEY_FORBIDDEN"},

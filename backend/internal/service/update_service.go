@@ -25,14 +25,7 @@ import (
 var (
 	ErrNoUpdateAvailable         = infraerrors.Conflict("ALREADY_UP_TO_DATE", "no update available; current version is latest")
 	ErrRollbackVersionNotAllowed = infraerrors.BadRequest("ROLLBACK_VERSION_NOT_ALLOWED", "version is not in the allowed rollback list")
-	ErrForkBuildInPlaceUpdate    = infraerrors.BadRequest("FORK_BUILD_IN_PLACE_UPDATE", "fork builds are updated by merging upstream and redeploying, not in place")
 )
-
-// BuildTypeFork marks fork CI builds whose version label (e.g. "main-19")
-// differs from the upstream release they are based on (cmd/server/VERSION).
-// Swapping in an upstream release binary would silently drop the fork's
-// changes, so in-place update and rollback are refused for them.
-const BuildTypeFork = "fork"
 
 const (
 	updateCacheKey = "update_check_cache"
@@ -71,8 +64,7 @@ type UpdateService struct {
 	cache          UpdateCache
 	githubClient   GitHubReleaseClient
 	currentVersion string
-	baseVersion    string // upstream release a fork build is based on; empty for upstream builds
-	buildType      string // "source" for manual builds, "release" for CI builds, "fork" for fork CI builds
+	buildType      string // "source" for manual builds, "release" for CI builds
 }
 
 // NewUpdateService creates a new UpdateService
@@ -85,37 +77,15 @@ func NewUpdateService(cache UpdateCache, githubClient GitHubReleaseClient, versi
 	}
 }
 
-// WithBaseVersion records the upstream release this build is based on. A
-// build whose version label differs from it is treated as a fork build.
-func (s *UpdateService) WithBaseVersion(base string) *UpdateService {
-	base = strings.TrimSpace(base)
-	if base == "" || base == s.currentVersion {
-		return s
-	}
-	s.baseVersion = base
-	s.buildType = BuildTypeFork
-	return s
-}
-
-// comparableVersion is the semantic version compared against upstream
-// releases: the base release for fork builds, the build version otherwise.
-func (s *UpdateService) comparableVersion() string {
-	if s.baseVersion != "" {
-		return s.baseVersion
-	}
-	return s.currentVersion
-}
-
 // UpdateInfo contains update information
 type UpdateInfo struct {
 	CurrentVersion string       `json:"current_version"`
-	BaseVersion    string       `json:"base_version,omitempty"`
 	LatestVersion  string       `json:"latest_version"`
 	HasUpdate      bool         `json:"has_update"`
 	ReleaseInfo    *ReleaseInfo `json:"release_info,omitempty"`
 	Cached         bool         `json:"cached"`
 	Warning        string       `json:"warning,omitempty"`
-	BuildType      string       `json:"build_type"` // "source", "release" or "fork"
+	BuildType      string       `json:"build_type"` // "source" or "release"
 }
 
 // ReleaseInfo contains GitHub release details
@@ -178,8 +148,7 @@ func (s *UpdateService) CheckUpdate(ctx context.Context, force bool) (*UpdateInf
 		}
 		return &UpdateInfo{
 			CurrentVersion: s.currentVersion,
-			BaseVersion:    s.baseVersion,
-			LatestVersion:  s.comparableVersion(),
+			LatestVersion:  s.currentVersion,
 			HasUpdate:      false,
 			Warning:        err.Error(),
 			BuildType:      s.buildType,
@@ -194,9 +163,6 @@ func (s *UpdateService) CheckUpdate(ctx context.Context, force bool) (*UpdateInf
 // PerformUpdate downloads and applies the update
 // Uses atomic file replacement pattern for safe in-place updates
 func (s *UpdateService) PerformUpdate(ctx context.Context) error {
-	if s.buildType == BuildTypeFork {
-		return ErrForkBuildInPlaceUpdate
-	}
 	info, err := s.CheckUpdate(ctx, true)
 	if err != nil {
 		return err
@@ -315,9 +281,6 @@ func (s *UpdateService) applyReleaseAssets(ctx context.Context, releaseAssets []
 
 // Rollback restores the previous version
 func (s *UpdateService) Rollback() error {
-	if s.buildType == BuildTypeFork {
-		return ErrForkBuildInPlaceUpdate
-	}
 	exePath, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("failed to get executable path: %w", err)
@@ -364,9 +327,6 @@ func (s *UpdateService) ListRollbackVersions(ctx context.Context) ([]RollbackVer
 // The target must be one of the versions returned by ListRollbackVersions;
 // anything else (including the current version) is rejected.
 func (s *UpdateService) RollbackToVersion(ctx context.Context, version string) error {
-	if s.buildType == BuildTypeFork {
-		return ErrForkBuildInPlaceUpdate
-	}
 	target := strings.TrimPrefix(strings.TrimSpace(version), "v")
 	if target == "" {
 		return ErrRollbackVersionNotAllowed
@@ -419,7 +379,7 @@ func (s *UpdateService) fetchRollbackCandidates(ctx context.Context) ([]*GitHubR
 			continue
 		}
 		// Only versions strictly older than current (also excludes current itself)
-		if compareVersions(v, s.comparableVersion()) >= 0 {
+		if compareVersions(v, s.currentVersion) >= 0 {
 			continue
 		}
 		seen[v] = true
@@ -458,9 +418,8 @@ func (s *UpdateService) fetchLatestRelease(ctx context.Context) (*UpdateInfo, er
 
 	return &UpdateInfo{
 		CurrentVersion: s.currentVersion,
-		BaseVersion:    s.baseVersion,
 		LatestVersion:  latestVersion,
-		HasUpdate:      compareVersions(s.comparableVersion(), latestVersion) < 0,
+		HasUpdate:      compareVersions(s.currentVersion, latestVersion) < 0,
 		ReleaseInfo: &ReleaseInfo{
 			Name:        release.Name,
 			Body:        release.Body,
@@ -655,9 +614,8 @@ func (s *UpdateService) getFromCache(ctx context.Context) (*UpdateInfo, error) {
 
 	return &UpdateInfo{
 		CurrentVersion: s.currentVersion,
-		BaseVersion:    s.baseVersion,
 		LatestVersion:  cached.Latest,
-		HasUpdate:      compareVersions(s.comparableVersion(), cached.Latest) < 0,
+		HasUpdate:      compareVersions(s.currentVersion, cached.Latest) < 0,
 		ReleaseInfo:    cached.ReleaseInfo,
 		Cached:         true,
 		BuildType:      s.buildType,

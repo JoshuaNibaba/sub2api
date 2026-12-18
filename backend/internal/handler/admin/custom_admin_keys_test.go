@@ -48,10 +48,9 @@ func TestScopedAdminKeyDeleteRecordHandler(t *testing.T) {
 		err        error
 		status     int
 	}{
-		{"仅列表移除", service.RoleSuperAdmin, nil, 200},
-		{"未撤销或已移除", service.RoleSuperAdmin, service.ErrScopedAdminKeyNotFound, 404},
+		{"仅列表移除", "admin", nil, 200},
+		{"未撤销或已移除", "admin", service.ErrScopedAdminKeyNotFound, 404},
 		{"普通用户拒绝", "user", nil, 403},
-		{"受限管理员拒绝", service.RoleAdmin, nil, 403},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &deleteScopedKeyRecordRepo{err: tc.err}
@@ -66,7 +65,7 @@ func TestScopedAdminKeyDeleteRecordHandler(t *testing.T) {
 			c.Set("user_role", tc.role)
 			h.DeleteScopedAdminKeyRecord(c)
 			require.Equal(t, tc.status, w.Code)
-			if tc.role != service.RoleSuperAdmin {
+			if tc.role != "admin" {
 				require.Empty(t, repo.id)
 			} else {
 				require.Equal(t, "key-1", repo.id)

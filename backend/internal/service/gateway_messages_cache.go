@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/tidwall/gjson"
@@ -117,9 +116,6 @@ func injectCacheControlOnLastContentBlock(body []byte, idx int, msg *gjson.Resul
 
 	if content.Type == gjson.String {
 		text := content.String()
-		if strings.TrimSpace(text) == "" {
-			return body
-		}
 		blockRaw := fmt.Sprintf(
 			`[{"type":"text","text":%s,"cache_control":{"type":"ephemeral","ttl":%q}}]`,
 			mustJSONString(text), claude.DefaultCacheControlTTL,
@@ -137,10 +133,7 @@ func injectCacheControlOnLastContentBlock(body []byte, idx int, msg *gjson.Resul
 	if len(contentArr) == 0 {
 		return body
 	}
-	lastBlockIdx := lastCacheableContentBlockIndex(contentArr)
-	if lastBlockIdx < 0 {
-		return body
-	}
+	lastBlockIdx := len(contentArr) - 1
 	lastBlock := contentArr[lastBlockIdx]
 
 	if cc := lastBlock.Get("cache_control"); cc.Exists() && cc.Get("ttl").String() != "" {
@@ -160,94 +153,6 @@ func injectCacheControlOnLastContentBlock(body []byte, idx int, msg *gjson.Resul
 		body = next
 	}
 	return body
-}
-
-func isCacheableAnthropicBlock(block gjson.Result) bool {
-	switch block.Get("type").String() {
-	case "thinking", "redacted_thinking":
-		return false
-	case "text":
-		return strings.TrimSpace(block.Get("text").String()) != ""
-	default:
-		return true
-	}
-}
-
-func lastCacheableContentBlockIndex(blocks []gjson.Result) int {
-	for i := len(blocks) - 1; i >= 0; i-- {
-		if isCacheableAnthropicBlock(blocks[i]) {
-			return i
-		}
-	}
-	return -1
-}
-
-// Converted clients often have no Anthropic cache policy. Add moving message
-// breakpoints only when that policy is absent; explicit markers and automatic
-// caching remain authoritative. The account opt-out also works for API Keys.
-func applyConvertedAnthropicCacheBreakpoints(body []byte, model string, account *Account) []byte {
-	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "claude-") {
-		return body
-	}
-	if account != nil {
-		if enabled, ok := account.Extra["anthropic_converted_cache_enabled"].(bool); ok && !enabled {
-			return body
-		}
-	}
-	if gjson.GetBytes(body, "cache_control").Exists() {
-		return body
-	}
-	_, messages, _, _ := collectCacheControlPaths(body)
-	if len(messages) != 0 {
-		return body
-	}
-	return addMessageCacheBreakpoints(body)
-}
-
-// Automatic caching targets the last eligible block across tools, system and
-// messages. A matching explicit marker at that location consumes the same slot.
-func automaticCacheControlExtraCount(body []byte) int {
-	auto := gjson.GetBytes(body, "cache_control")
-	if !auto.IsObject() || auto.Get("type").String() != "ephemeral" {
-		return 0
-	}
-	effectiveTTL := func(cc gjson.Result) string {
-		if ttl := cc.Get("ttl").String(); ttl != "" {
-			return ttl
-		}
-		return "5m"
-	}
-	countFor := func(block gjson.Result) int {
-		cc := block.Get("cache_control")
-		if cc.Get("type").String() == "ephemeral" && effectiveTTL(cc) == effectiveTTL(auto) {
-			return 0
-		}
-		return 1
-	}
-	msgs := gjson.GetBytes(body, "messages").Array()
-	for i := len(msgs) - 1; i >= 0; i-- {
-		content := msgs[i].Get("content")
-		if content.Type == gjson.String && strings.TrimSpace(content.String()) != "" {
-			return 1
-		}
-		blocks := content.Array()
-		if idx := lastCacheableContentBlockIndex(blocks); idx >= 0 {
-			return countFor(blocks[idx])
-		}
-	}
-	system := gjson.GetBytes(body, "system")
-	if system.Type == gjson.String && strings.TrimSpace(system.String()) != "" {
-		return 1
-	}
-	blocks := system.Array()
-	if idx := lastCacheableContentBlockIndex(blocks); idx >= 0 {
-		return countFor(blocks[idx])
-	}
-	tools := gjson.GetBytes(body, "tools").Array()
-	if len(tools) > 0 {
-		return countFor(tools[len(tools)-1])
-	}
-	return 0
 }
 
 // mustJSONString 把一个 Go string 序列化为合法 JSON string（含引号），

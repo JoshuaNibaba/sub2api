@@ -216,12 +216,6 @@ export default {
     auditLogs: '操作日志',
   },
 
-  enterprise: {
-    accountPool: '号池状态',
-    hitAccount: '命中账号',
-    platform: '平台',
-  },
-
   // Auth
   auth: {
     welcomeBack: '欢迎回来',

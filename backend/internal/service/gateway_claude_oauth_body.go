@@ -307,7 +307,8 @@ func normalizeClaudeOAuthRequestBody(body []byte, modelID string, opts claudeOAu
 	//   applyToolNameRewriteToBody 同步映射为假名
 	// - 其他形态（auto/any/none）原样透传
 	// 如果 body 里完全没有 tools（空数组），tool_choice 没意义时才删除
-	if !gjson.GetBytes(out, "tools").IsArray() || len(gjson.GetBytes(out, "tools").Array()) == 0 {
+	toolsResult := gjson.GetBytes(out, "tools")
+	if !toolsResult.IsArray() || !toolsResult.Get("0").Exists() {
 		if !isClaude55SignedThinkingModel(modelID) && gjson.GetBytes(out, "tool_choice").Exists() {
 			if next, ok := deleteJSONPathBytes(out, "tool_choice"); ok {
 				out = next
@@ -389,11 +390,6 @@ func (s *GatewayService) applyClaudeCodeOAuthMimicryToBody(
 ) []byte {
 	if account == nil || !account.IsOAuth() || len(body) == 0 {
 		return body
-	}
-	if xiuSemanticMimicEnabled(account) {
-		// OpenAI compatibility paths use the same semantic-safe identity layer as
-		// native /v1/messages requests. Do not reconstruct a Claude Code prompt.
-		return s.xiuApplySemanticMimicBody(ctx, c, account, body, model)
 	}
 
 	systemPromptInjectionEnabled, systemPrompt, systemPromptBlocks := s.claudeOAuthSystemPromptInjectionSettings(ctx)
@@ -1007,7 +1003,7 @@ func collectCacheControlPaths(body []byte) (invalidThinking []cacheControlPath, 
 		system.ForEach(func(_, item gjson.Result) bool {
 			if item.Get("cache_control").Exists() {
 				path := fmt.Sprintf("system.%d.cache_control", sysIndex)
-				if item.Get("type").String() == "thinking" || item.Get("type").String() == "redacted_thinking" {
+				if item.Get("type").String() == "thinking" {
 					invalidThinking = append(invalidThinking, cacheControlPath{
 						path: path,
 						log:  "[Warning] Removed illegal cache_control from thinking block in system",
@@ -1031,7 +1027,7 @@ func collectCacheControlPaths(body []byte) (invalidThinking []cacheControlPath, 
 				content.ForEach(func(_, item gjson.Result) bool {
 					if item.Get("cache_control").Exists() {
 						path := fmt.Sprintf("messages.%d.content.%d.cache_control", msgIndex, contentIndex)
-						if item.Get("type").String() == "thinking" || item.Get("type").String() == "redacted_thinking" {
+						if item.Get("type").String() == "thinking" {
 							invalidThinking = append(invalidThinking, cacheControlPath{
 								path: path,
 								log:  fmt.Sprintf("[Warning] Removed illegal cache_control from thinking block in messages[%d].content[%d]", msgIndex, contentIndex),
@@ -1064,14 +1060,51 @@ func collectCacheControlPaths(body []byte) (invalidThinking []cacheControlPath, 
 	return invalidThinking, messagePaths, toolPaths, systemPaths
 }
 
+var (
+	cacheControlKeyBytes   = []byte(`"cache_control"`)
+	thinkingBlockTypeBytes = []byte(`"thinking"`)
+	cacheTTL1hJSONBytes    = []byte(`"1h"`)
+	jsonUnicodeEscapeBytes = []byte(`\u`)
+)
+
 // enforceCacheControlLimit 让出站 cache_control 满足上游约束：
 // 先执行块数量限制，再修正 TTL 顺序。
+//
+// 大多数请求的 cache_control 块不超过 4 个、没有 thinking 块、也没有 1h TTL，
+// 此时两步都是 no-op。用字节级预检查跳过两次 collectCacheControlPaths 遍历。
+// 预检查只会多算（把请求送回原路径），不会漏判；含 \u 转义的 body 可能把
+// 键名或值写成转义形式，字节匹配看不到，因此直接走原路径。
 func enforceCacheControlLimit(body []byte) []byte {
-	return normalizeCacheControlTTLOrder(enforceCacheControlBlockLimit(body))
+	if len(body) == 0 {
+		return body
+	}
+	if bytes.Contains(body, jsonUnicodeEscapeBytes) {
+		return normalizeCacheControlTTLOrder(enforceCacheControlBlockLimit(body))
+	}
+	if !bytes.Contains(body, cacheControlKeyBytes) {
+		return body
+	}
+	if bytes.Count(body, cacheControlKeyBytes) <= maxCacheControlBlocks &&
+		!bytes.Contains(body, thinkingBlockTypeBytes) {
+		if !bytes.Contains(body, cacheTTL1hJSONBytes) {
+			return body
+		}
+		return normalizeCacheControlTTLOrder(body)
+	}
+	out := enforceCacheControlBlockLimit(body)
+	// Escaped bodies returned earlier, so a missing "1h" literal here is exact:
+	// the TTL walk would find no 1h breakpoint and rewrite nothing, yet it still
+	// costs a full collectCacheControlPaths pass over the body. Deletions above
+	// only remove cache_control keys, so they cannot introduce a 1h breakpoint.
+	if !bytes.Contains(body, cacheTTL1hJSONBytes) {
+		return out
+	}
+	return normalizeCacheControlTTLOrder(out)
 }
 
-// enforceCacheControlBlockLimit 强制执行 cache_control 块数量限制（最多 4 个）
-// 超限时优先移除工具断点，再移除 messages 断点，最后才移除 system 断点。
+// enforceCacheControlBlockLimit 强制执行 cache_control 块数量限制（最多 4 个）。
+// 顶层 cache_control 对象计入该上限且始终保留；超限时优先移除工具断点，
+// 再移除 messages 断点，最后才移除 system 断点。
 func enforceCacheControlBlockLimit(body []byte) []byte {
 	if len(body) == 0 {
 		return body
@@ -1095,10 +1128,12 @@ func enforceCacheControlBlockLimit(body []byte) []byte {
 		logger.LegacyPrintf("service.gateway", "%s", item.log)
 	}
 
-	count := len(messagePaths) + len(toolPaths) + len(systemPaths)
-	if count >= maxCacheControlBlocks {
-		count += automaticCacheControlExtraCount(out)
+	topLevelCount := 0
+	if gjson.GetBytes(out, "cache_control").IsObject() {
+		topLevelCount = 1
 	}
+
+	count := len(messagePaths) + len(toolPaths) + len(systemPaths) + topLevelCount
 	if count <= maxCacheControlBlocks {
 		if modified {
 			return out
@@ -1108,7 +1143,6 @@ func enforceCacheControlBlockLimit(body []byte) []byte {
 
 	// 超限：优先从 tools 中移除，再从 messages 中移除，最后才从 system 中移除。
 	remaining := count - maxCacheControlBlocks
-	autoCount := automaticCacheControlExtraCount(out)
 	for i := len(toolPaths) - 1; i >= 0 && remaining > 0; i-- {
 		path := toolPaths[i]
 		if !gjson.GetBytes(out, path).Exists() {
@@ -1120,9 +1154,7 @@ func enforceCacheControlBlockLimit(body []byte) []byte {
 		}
 		out = next
 		modified = true
-		nextAutoCount := automaticCacheControlExtraCount(out)
-		remaining += nextAutoCount - autoCount - 1
-		autoCount = nextAutoCount
+		remaining--
 	}
 
 	for _, path := range messagePaths {
@@ -1138,9 +1170,7 @@ func enforceCacheControlBlockLimit(body []byte) []byte {
 		}
 		out = next
 		modified = true
-		nextAutoCount := automaticCacheControlExtraCount(out)
-		remaining += nextAutoCount - autoCount - 1
-		autoCount = nextAutoCount
+		remaining--
 	}
 
 	for i := len(systemPaths) - 1; i >= 0 && remaining > 0; i-- {
@@ -1154,9 +1184,7 @@ func enforceCacheControlBlockLimit(body []byte) []byte {
 		}
 		out = next
 		modified = true
-		nextAutoCount := automaticCacheControlExtraCount(out)
-		remaining += nextAutoCount - autoCount - 1
-		autoCount = nextAutoCount
+		remaining--
 	}
 
 	if modified {
@@ -1207,8 +1235,58 @@ func normalizeCacheControlTTLOrder(body []byte) []byte {
 
 // injectAnthropicCacheControlTTL1h 将已有 ephemeral cache_control 块的 ttl 强制写为 1h。
 // 仅修改已经存在的 cache_control，不新增缓存断点。
+//
+// Claude Code compaction requests are written at 5m instead: the conversation is
+// replaced by the summary afterwards, so nothing reads the extra tokens again,
+// and a 5m breakpoint still reads the prefix the main thread wrote at 1h.
 func injectAnthropicCacheControlTTL1h(body []byte) []byte {
+	if isClaudeCodeCompactionRequest(body) {
+		return forceEphemeralCacheControlTTL(body, cacheTTLTarget5m)
+	}
 	return forceEphemeralCacheControlTTL(body, cacheTTLTarget1h)
+}
+
+// claudeCodeCompactPreamble opens the compact prompt of Claude Code 2.1.282 in
+// its full, partial-from and partial-up-to variants, and no other prompt it sends.
+const claudeCodeCompactPreamble = "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\n"
+
+// isClaudeCodeCompactionRequest checks the last user message and any system
+// messages after it. During a tool loop the compact prompt can be merged with
+// the tool_result or sent separately in a trailing system message.
+func isClaudeCodeCompactionRequest(body []byte) bool {
+	var closing []gjson.Result
+	gjson.GetBytes(body, "messages").ForEach(func(_, msg gjson.Result) bool {
+		switch msg.Get("role").String() {
+		case "user":
+			closing = append(closing[:0], msg.Get("content"))
+		case "system":
+			if len(closing) > 0 {
+				content := msg.Get("content")
+				if content.Type == gjson.String || content.IsArray() {
+					closing = append(closing, content)
+				}
+			}
+		}
+		return true
+	})
+	for _, content := range closing {
+		if claudeContentHasCompactPrompt(content) {
+			return true
+		}
+	}
+	return false
+}
+
+func claudeContentHasCompactPrompt(content gjson.Result) bool {
+	if content.Type == gjson.String {
+		return strings.HasPrefix(content.Str, claudeCodeCompactPreamble)
+	}
+	found := false
+	content.ForEach(func(_, block gjson.Result) bool {
+		found = block.Get("type").String() == "text" && strings.HasPrefix(block.Get("text").String(), claudeCodeCompactPreamble)
+		return !found
+	})
+	return found
 }
 
 func forceEphemeralCacheControlTTL(body []byte, ttl string) []byte {

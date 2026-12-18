@@ -18,7 +18,6 @@ func UserFromServiceShallow(u *service.User) *User {
 		Email:                      u.Email,
 		Username:                   u.Username,
 		Role:                       u.Role,
-		Permissions:                permissionsFromServiceRole(u.Role),
 		Balance:                    u.Balance,
 		FrozenBalance:              u.FrozenBalance,
 		Concurrency:                u.Concurrency,
@@ -35,15 +34,6 @@ func UserFromServiceShallow(u *service.User) *User {
 		RPMLimit:                   u.RPMLimit,
 		DeletedAt:                  u.DeletedAt,
 	}
-}
-
-func permissionsFromServiceRole(role string) []string {
-	permissions := service.PermissionsForRole(role)
-	out := make([]string, len(permissions))
-	for i, permission := range permissions {
-		out[i] = string(permission)
-	}
-	return out
 }
 
 func UserFromService(u *service.User) *User {
@@ -159,6 +149,7 @@ func GroupFromServiceAdmin(g *service.Group) *AdminGroup {
 	out := &AdminGroup{
 		Group:                       groupFromServiceBase(g),
 		ForceOpenAIFast:             g.ForceOpenAIFast,
+		ForceOpenAIUltrafast:        g.ForceOpenAIUltrafast,
 		FreeOpenAIFast:              g.FreeOpenAIFast,
 		ProfitControlEnabled:        g.ProfitControlEnabled,
 		ProfitMinMargin:             g.ProfitMinMargin,
@@ -250,7 +241,11 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 	redactedCreds, credsStatus := RedactCredentials(a.Credentials)
 	extra := redactAccountManagedExtra(a.Extra)
 	var ollamaCloudUsage *service.OllamaCloudUsageState
-	if state := service.OllamaCloudUsageStateFromAccount(a); state.Eligible {
+	// platform=ollama_cloud 一律下发 state：不合格账号（反代 base_url、oauth
+	// 类型）也要把 EligibleReason 送到前端用量格做可解释提示。legacy 宿主
+	// 平台（openai/anthropic/国产）无法与普通同平台账号区分，维持仅在
+	// eligible 时下发，避免给正常 CN/OpenAI 账号挂上无意义的 ineligible 状态。
+	if state := service.OllamaCloudUsageStateFromAccount(a); state.Eligible || a.Platform == service.PlatformOllamaCloud {
 		ollamaCloudUsage = state
 	}
 	var openCodeGoUsage *service.OpenCodeGoUsageState
@@ -260,7 +255,6 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 	out := &Account{
 		ID:                      a.ID,
 		Name:                    a.Name,
-		OwnerUserID:             a.OwnerUserID,
 		Notes:                   a.Notes,
 		Platform:                a.Platform,
 		Type:                    a.Type,
@@ -328,7 +322,7 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 			out.EnableTLSFingerprint = &enabled
 		}
 		// TLS指纹模板ID
-		if profileID := a.GetTLSFingerprintProfileID(); profileID > 0 && !a.IsTLSFingerprintEnabled() {
+		if profileID := a.GetTLSFingerprintProfileID(); profileID > 0 {
 			out.TLSFingerprintProfileID = &profileID
 		}
 		// 会话ID伪装开关
@@ -476,7 +470,7 @@ func AccountListItemFromAccount(a *Account) *AccountListItem {
 		return nil
 	}
 	return &AccountListItem{
-		ID: a.ID, Name: a.Name, OwnerUserID: a.OwnerUserID, Notes: a.Notes, Platform: a.Platform, Type: a.Type,
+		ID: a.ID, Name: a.Name, Notes: a.Notes, Platform: a.Platform, Type: a.Type,
 		Credentials: a.Credentials, CredentialsStatus: a.CredentialsStatus, Extra: a.Extra,
 		OllamaCloudUsage: a.OllamaCloudUsage, OpenCodeGoUsage: a.OpenCodeGoUsage,
 		ProxyID: a.ProxyID, ProxyFallbackOriginID: a.ProxyFallbackOriginID, ProxyFallbackOriginName: a.ProxyFallbackOriginName,
@@ -572,6 +566,7 @@ func ProxyWithAccountCountFromService(p *service.ProxyWithAccountCount) *ProxyWi
 		QualityGrade:   p.QualityGrade,
 		QualitySummary: p.QualitySummary,
 		QualityChecked: p.QualityChecked,
+		LatencyChecked: p.LatencyChecked,
 	}
 }
 
@@ -617,6 +612,7 @@ func ProxyWithAccountCountFromServiceAdmin(p *service.ProxyWithAccountCount) *Ad
 		QualityGrade:   p.QualityGrade,
 		QualitySummary: p.QualitySummary,
 		QualityChecked: p.QualityChecked,
+		LatencyChecked: p.LatencyChecked,
 	}
 }
 
@@ -694,80 +690,6 @@ func AccountSummaryFromService(a *service.Account) *AccountSummary {
 	}
 }
 
-func ScopedUsageLogFromService(l *service.UsageLog, viewerUserID int64) *ScopedUsageLog {
-	if l == nil {
-		return nil
-	}
-	account := AccountSummaryFromService(l.Account)
-	owned := l.Account != nil && l.Account.IsOwnedBy(viewerUserID)
-	if account == nil && l.AccountID > 0 {
-		account = &AccountSummary{ID: l.AccountID, Name: "****"}
-	}
-	if account != nil && !owned {
-		account.Name = maskAccountName(account.Name)
-	}
-	return &ScopedUsageLog{
-		UsageLog:           *UsageLogFromService(l),
-		Account:            account,
-		AccountOwnedByUser: owned,
-	}
-}
-
-// AccountFromServiceMasked is the account-pool projection: the view of an
-// account for a viewer who does not own it. Restricted administrators get it
-// for shared and other administrators' accounts, and enterprise users get it
-// for the whole pool, so both see the real pool on the canonical account page
-// instead of a separate, thinner screen.
-//
-// It keeps the operational state that page renders — platform, type, status,
-// schedulability, capacity, group membership, expiry and the rate-limit /
-// session-window timers — and drops everything that identifies, authenticates
-// or prices the account: the full name (partially masked), owner, notes,
-// proxy, credentials, provider extras, raw error text and billing multiplier.
-// Keep this mapper independent of AccountFromService so that adding an admin
-// field can never widen this projection by accident.
-func AccountFromServiceMasked(a *service.Account) *Account {
-	if a == nil {
-		return nil
-	}
-	return &Account{
-		ID:                     a.ID,
-		Name:                   maskAccountName(a.Name),
-		Platform:               a.Platform,
-		Type:                   a.Type,
-		Status:                 a.Status,
-		Concurrency:            a.Concurrency,
-		LoadFactor:             a.LoadFactor,
-		Priority:               a.Priority,
-		Schedulable:            a.Schedulable,
-		GroupIDs:               append([]int64(nil), a.GroupIDs...),
-		LastUsedAt:             a.LastUsedAt,
-		ExpiresAt:              timeToUnixSeconds(a.ExpiresAt),
-		AutoPauseOnExpired:     a.AutoPauseOnExpired,
-		RateLimitedAt:          a.RateLimitedAt,
-		RateLimitResetAt:       a.RateLimitResetAt,
-		OverloadUntil:          a.OverloadUntil,
-		TempUnschedulableUntil: a.TempUnschedulableUntil,
-		SessionWindowStart:     a.SessionWindowStart,
-		SessionWindowEnd:       a.SessionWindowEnd,
-		SessionWindowStatus:    a.SessionWindowStatus,
-		CreatedAt:              a.CreatedAt,
-		UpdatedAt:              a.UpdatedAt,
-	}
-}
-
-func maskAccountName(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return "****"
-	}
-	runes := []rune(value)
-	if len(runes) <= 4 {
-		return "****"
-	}
-	return string(runes[:2]) + "****" + string(runes[len(runes)-2:])
-}
-
 func usageLogFromServiceUser(l *service.UsageLog) UsageLog {
 	// 普通用户 DTO：严禁包含管理员字段（例如 account_rate_multiplier、account、upstream_model）。
 	requestType := l.EffectiveRequestType()
@@ -843,6 +765,28 @@ func UsageLogFromService(l *service.UsageLog) *UsageLog {
 	}
 	u := usageLogFromServiceUser(l)
 	return &u
+}
+
+// ApplyResponseModel fills ResponseModel with the final response model of l
+// (upstream_response_model → upstream_model → model). It is left empty when the
+// final model equals the client-facing requested model, so users only ever see
+// "requested model" and "final response model", never the mapping chain.
+func (u *UsageLog) ApplyResponseModel(l *service.UsageLog) {
+	if u == nil || l == nil {
+		return
+	}
+	final := strings.TrimSpace(derefString(l.UpstreamResponseModel))
+	if final == "" {
+		final = strings.TrimSpace(derefString(l.UpstreamModel))
+	}
+	if final == "" {
+		final = strings.TrimSpace(l.Model)
+	}
+	if final == "" || final == u.Model {
+		u.ResponseModel = nil
+		return
+	}
+	u.ResponseModel = &final
 }
 
 // UsageLogFromServiceAdmin converts a service UsageLog to DTO for admin users.

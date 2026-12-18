@@ -216,12 +216,6 @@ export default {
     auditLogs: 'Audit Logs',
   },
 
-  enterprise: {
-    accountPool: 'Account pool',
-    hitAccount: 'Selected account',
-    platform: 'Platform',
-  },
-
   // Auth
   auth: {
     welcomeBack: 'Welcome Back',

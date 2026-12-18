@@ -217,7 +217,7 @@ func (h *MCPOAuthHandler) Decide(c *gin.Context) {
 	}
 	if input.Approved && input.Scope == service.MCPScopeAdmin {
 		role, _ := middleware.GetUserRoleFromContext(c)
-		if !service.IsStaffRole(role) {
+		if role != service.RoleAdmin {
 			response.Forbidden(c, "Only administrators can authorize admin MCP access")
 			return
 		}

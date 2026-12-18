@@ -29,7 +29,6 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/typesafe"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
-	servermiddleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -129,7 +128,6 @@ type CreateAccountRequest struct {
 	Credentials             map[string]any `json:"credentials" binding:"required"`
 	Extra                   map[string]any `json:"extra"`
 	ProxyID                 *int64         `json:"proxy_id"`
-	OwnerUserID             *int64         `json:"owner_user_id"`
 	Concurrency             int            `json:"concurrency"`
 	Priority                int            `json:"priority"`
 	RateMultiplier          *float64       `json:"rate_multiplier"`
@@ -138,6 +136,7 @@ type CreateAccountRequest struct {
 	ExpiresAt               *int64         `json:"expires_at"`
 	AutoPauseOnExpired      *bool          `json:"auto_pause_on_expired"`
 	ProbeEnabled            *bool          `json:"upstream_billing_probe_enabled"`
+	GroupSyncEnabled        *bool          `json:"upstream_billing_group_sync_enabled"`
 	ConfirmMixedChannelRisk *bool          `json:"confirm_mixed_channel_risk"` // 用户确认混合渠道风险
 }
 
@@ -150,7 +149,6 @@ type UpdateAccountRequest struct {
 	Credentials             map[string]any `json:"credentials"`
 	Extra                   map[string]any `json:"extra"`
 	ProxyID                 *int64         `json:"proxy_id"`
-	OwnerUserID             *int64         `json:"owner_user_id"`
 	Concurrency             *int           `json:"concurrency"`
 	Priority                *int           `json:"priority"`
 	RateMultiplier          *float64       `json:"rate_multiplier"`
@@ -160,6 +158,7 @@ type UpdateAccountRequest struct {
 	ExpiresAt               *int64         `json:"expires_at"`
 	AutoPauseOnExpired      *bool          `json:"auto_pause_on_expired"`
 	ProbeEnabled            *bool          `json:"upstream_billing_probe_enabled"`
+	GroupSyncEnabled        *bool          `json:"upstream_billing_group_sync_enabled"`
 	RateSyncEnabled         *bool          `json:"upstream_billing_rate_sync_enabled"`
 	ConfirmMixedChannelRisk *bool          `json:"confirm_mixed_channel_risk"` // 用户确认混合渠道风险
 }
@@ -362,31 +361,6 @@ func (h *AccountHandler) accountListResponseFromService(account *service.Account
 		h.ollamaCloudUsage.EnrichState(out.OllamaCloudUsage)
 	}
 	return out
-}
-
-// IsAccountOwnedBy is used by route middleware to authorize restricted
-// administrator mutations without exposing the admin service dependency to
-// the middleware package.
-func (h *AccountHandler) IsAccountOwnedBy(ctx context.Context, accountID, userID int64) (bool, error) {
-	if h == nil || h.adminService == nil {
-		return false, service.ErrAccountNotFound
-	}
-	account, err := h.adminService.GetAccount(ctx, accountID)
-	if err != nil {
-		return false, err
-	}
-	return account.IsOwnedBy(userID), nil
-}
-
-func accountViewer(c *gin.Context) (role string, userID int64) {
-	role, _ = servermiddleware.GetUserRoleFromContext(c)
-	subject, _ := servermiddleware.GetAuthSubjectFromContext(c)
-	return role, subject.UserID
-}
-
-func restrictedAccountViewer(c *gin.Context) (bool, int64) {
-	role, userID := accountViewer(c)
-	return service.IsStaffRole(role) && !service.IsSuperAdminRole(role), userID
 }
 
 func (h *AccountHandler) isSimpleMode() bool {
@@ -827,12 +801,8 @@ func (h *AccountHandler) List(c *gin.Context) {
 
 	// Build response with concurrency info
 	result := make([]AccountWithConcurrency, len(accounts))
-	restrictedViewer, viewerUserID := restrictedAccountViewer(c)
 	for i := range accounts {
 		acc := &accounts[i]
-		// Masking is applied once, after enrichment, in the single restricted
-		// viewer pass below. Doing it here as well only made it harder to audit
-		// which fields actually survive for a non-owned account.
 		accountResponse := h.accountResponseFromService(acc)
 		if lite {
 			accountResponse = h.accountListResponseFromService(acc)
@@ -873,16 +843,6 @@ func (h *AccountHandler) List(c *gin.Context) {
 	}
 
 	h.enrichShadowParents(c.Request.Context(), result)
-	if restrictedViewer {
-		// Restricted administrators read the whole pool, but the proxy of an
-		// account they do not own is masked so it cannot be copied out.
-		for i := range result {
-			if result[i].Account == nil || accounts[i].IsOwnedBy(viewerUserID) {
-				continue
-			}
-			result[i].Proxy = dto.MaskedProxy(result[i].Proxy)
-		}
-	}
 
 	if lite {
 		compact := make([]AccountListItemWithConcurrency, len(result))
@@ -922,111 +882,6 @@ func (h *AccountHandler) List(c *gin.Context) {
 	}
 
 	response.Paginated(c, result, total, page, pageSize)
-}
-
-// EnterprisePool exposes a redacted, read-only view of the shared account
-// pool. It intentionally does not call List (whose response is an admin DTO)
-// so future admin fields cannot accidentally become enterprise-visible.
-// GET /api/v1/enterprise/account-pool
-func (h *AccountHandler) EnterprisePool(c *gin.Context) {
-	if h == nil || h.adminService == nil {
-		response.Error(c, http.StatusServiceUnavailable, "Account service not available")
-		return
-	}
-	page, pageSize := response.ParsePagination(c)
-	if pageSize > 100 {
-		pageSize = 100
-	}
-	platform := strings.TrimSpace(c.Query("platform"))
-	accountType := strings.TrimSpace(c.Query("type"))
-	// No implied status filter: this is the real pool, so an empty filter means
-	// every account the admin page would list, including rate-limited and
-	// errored ones. Hiding them would make the customer's view of capacity
-	// disagree with the operator's for no security benefit — status is public
-	// in this projection anyway.
-	status := strings.TrimSpace(c.Query("status"))
-	groupID := int64(0)
-	if groupQuery := strings.TrimSpace(c.Query("group")); groupQuery != "" {
-		if groupQuery == accountListGroupUngroupedQueryValue {
-			groupID = service.AccountListGroupUngrouped
-		} else {
-			parsedGroupID, parseErr := strconv.ParseInt(groupQuery, 10, 64)
-			if parseErr != nil || parsedGroupID < 0 {
-				response.ErrorFrom(c, infraerrors.BadRequest("INVALID_GROUP_FILTER", "invalid group filter"))
-				return
-			}
-			groupID = parsedGroupID
-		}
-	}
-	sortBy := strings.TrimSpace(c.DefaultQuery("sort_by", "name"))
-	sortOrder := strings.ToLower(strings.TrimSpace(c.DefaultQuery("sort_order", "asc")))
-	if sortOrder != "desc" {
-		sortOrder = "asc"
-	}
-
-	role, viewerUserID := accountViewer(c)
-	fullAccess := service.IsSuperAdminRole(role)
-	// Account names are masked in this projection, so honouring a name search
-	// would turn the endpoint into an existence oracle: an enterprise user
-	// could recover a masked name character by character. Staff keep the
-	// filter because they can already read names on /admin/accounts.
-	search := ""
-	if service.IsStaffRole(role) {
-		search = strings.TrimSpace(c.Query("search"))
-		if len([]rune(search)) > 100 {
-			search = string([]rune(search)[:100])
-		}
-	}
-
-	accounts, total, err := h.adminService.ListAccounts(
-		c.Request.Context(), page, pageSize, platform, accountType, status,
-		search, groupID, "", sortBy, sortOrder,
-	)
-	if err != nil {
-		response.ErrorFrom(c, err)
-		return
-	}
-
-	// The enterprise pool is the same table the account page always rendered,
-	// so it answers with the canonical account-list envelope. Rows the viewer
-	// does not own go through the masked projection; capacity usage is kept
-	// because "is this account busy" is the point of the pool view, while
-	// scheduler scores, window cost, session counts and RPM stay admin-only.
-	concurrencyCounts := make(map[int64]int)
-	if h.concurrencyService != nil {
-		accountIDs := make([]int64, len(accounts))
-		for i := range accounts {
-			accountIDs[i] = accounts[i].ID
-		}
-		if cc, ccErr := h.concurrencyService.GetAccountConcurrencyBatch(c.Request.Context(), accountIDs); ccErr == nil && cc != nil {
-			concurrencyCounts = cc
-		}
-	}
-	out := make([]AccountListItemWithConcurrency, 0, len(accounts))
-	for i := range accounts {
-		acc := &accounts[i]
-		var item *dto.Account
-		// Enterprise users never get the unmasked projection, not even for an
-		// account a super administrator assigned to them: names and proxies
-		// stay redacted for customers. Staff fall back to their own ownership
-		// rules so this endpoint can never show them more than /admin/accounts.
-		if fullAccess || (service.IsStaffRole(role) && acc.IsOwnedBy(viewerUserID)) {
-			item = h.accountListResponseFromService(acc)
-		} else {
-			item = dto.AccountFromServiceMasked(acc)
-		}
-		if item == nil {
-			continue
-		}
-		if h.isSimpleMode() {
-			item.GroupIDs = filterSimpleModeGroupIDs(item.GroupIDs, simpleModeCompositeServiceGroupIDs(acc))
-		}
-		out = append(out, AccountListItemWithConcurrency{
-			AccountListItem:    dto.AccountListItemFromAccount(item),
-			CurrentConcurrency: concurrencyCounts[acc.ID],
-		})
-	}
-	response.Paginated(c, out, total, page, pageSize)
 }
 
 func buildAccountsListETag[T any](
@@ -1115,9 +970,6 @@ func (h *AccountHandler) GetByID(c *gin.Context) {
 	if h.accountTestService != nil && account != nil && account.IsGrok() {
 		result.GrokModelDiagnostics = h.accountTestService.GetGrokModelDiagnostics(c.Request.Context(), account)
 	}
-	if restricted, viewerUserID := restrictedAccountViewer(c); restricted && !account.IsOwnedBy(viewerUserID) && result.Account != nil {
-		result.Proxy = dto.MaskedProxy(result.Proxy)
-	}
 	response.Success(c, result)
 }
 
@@ -1177,12 +1029,12 @@ func (h *AccountHandler) Create(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
-	if req.RateMultiplier != nil && *req.RateMultiplier < 0 {
-		response.BadRequest(c, "rate_multiplier must be >= 0")
+	if err := service.ValidateOpenAIIgnoreDefaultServiceTierDowngradeExtra(req.Platform, req.Extra); err != nil {
+		response.ErrorFrom(c, err)
 		return
 	}
-	if req.OwnerUserID != nil && *req.OwnerUserID <= 0 {
-		response.BadRequest(c, "owner_user_id must be positive")
+	if req.RateMultiplier != nil && *req.RateMultiplier < 0 {
+		response.BadRequest(c, "rate_multiplier must be >= 0")
 		return
 	}
 	// base_rpm 输入校验：负值归零，超过 10000 截断
@@ -1194,18 +1046,6 @@ func (h *AccountHandler) Create(c *gin.Context) {
 
 	// 确定是否跳过混合渠道检查
 	skipCheck := req.ConfirmMixedChannelRisk != nil && *req.ConfirmMixedChannelRisk
-	ownerUserID := req.OwnerUserID
-	if ownerUserID != nil {
-		role, _ := servermiddleware.GetUserRoleFromContext(c)
-		if !service.IsSuperAdminRole(role) {
-			response.Forbidden(c, "Only a super administrator can assign account ownership")
-			return
-		}
-	} else if subject, ok := servermiddleware.GetAuthSubjectFromContext(c); ok && subject.UserID > 0 {
-		// New accounts are owned by the operator that created them unless a
-		// super administrator explicitly assigns another owner.
-		ownerUserID = &subject.UserID
-	}
 
 	// 捕获闭包内创建的账号引用，用于创建成功后触发异步探测。
 	// 幂等重放时闭包不会执行 → createdAccount 为 nil → 不重复调度。
@@ -1220,7 +1060,6 @@ func (h *AccountHandler) Create(c *gin.Context) {
 			Credentials:           req.Credentials,
 			Extra:                 req.Extra,
 			ProxyID:               req.ProxyID,
-			OwnerUserID:           ownerUserID,
 			Concurrency:           req.Concurrency,
 			Priority:              req.Priority,
 			RateMultiplier:        req.RateMultiplier,
@@ -1229,6 +1068,7 @@ func (h *AccountHandler) Create(c *gin.Context) {
 			ExpiresAt:             req.ExpiresAt,
 			AutoPauseOnExpired:    req.AutoPauseOnExpired,
 			ProbeEnabled:          req.ProbeEnabled,
+			GroupSyncEnabled:      req.GroupSyncEnabled,
 			SkipMixedChannelCheck: skipCheck,
 		})
 		if execErr != nil {
@@ -1335,17 +1175,6 @@ func (h *AccountHandler) Update(c *gin.Context) {
 		response.BadRequest(c, "rate_multiplier must be >= 0")
 		return
 	}
-	if req.OwnerUserID != nil && *req.OwnerUserID <= 0 {
-		response.BadRequest(c, "owner_user_id must be positive")
-		return
-	}
-	if req.OwnerUserID != nil {
-		role, _ := servermiddleware.GetUserRoleFromContext(c)
-		if !service.IsSuperAdminRole(role) {
-			response.Forbidden(c, "Only a super administrator can change account ownership")
-			return
-		}
-	}
 	// base_rpm 输入校验：负值归零，超过 10000 截断
 	sanitizeExtraBaseRPM(req.Extra)
 	if err := service.ValidateUpstreamRequestIDHeaderExtra(req.Extra); err != nil {
@@ -1363,7 +1192,6 @@ func (h *AccountHandler) Update(c *gin.Context) {
 		Credentials:           req.Credentials,
 		Extra:                 req.Extra,
 		ProxyID:               req.ProxyID,
-		OwnerUserID:           req.OwnerUserID,
 		Concurrency:           req.Concurrency, // 指针类型，nil 表示未提供
 		Priority:              req.Priority,    // 指针类型，nil 表示未提供
 		RateMultiplier:        req.RateMultiplier,
@@ -1373,6 +1201,7 @@ func (h *AccountHandler) Update(c *gin.Context) {
 		ExpiresAt:             req.ExpiresAt,
 		AutoPauseOnExpired:    req.AutoPauseOnExpired,
 		ProbeEnabled:          req.ProbeEnabled,
+		GroupSyncEnabled:      req.GroupSyncEnabled,
 		RateSyncEnabled:       req.RateSyncEnabled,
 		SkipMixedChannelCheck: skipCheck,
 	})
@@ -1403,7 +1232,8 @@ func (h *AccountHandler) Update(c *gin.Context) {
 
 // scheduleOpenAIResponsesProbe 异步触发 OpenAI APIKey 账号的 Responses API 能力探测。
 //
-// 仅对 platform=openai && type=apikey 账号生效；其他账号无操作。
+// 仅对 platform=openai / 国产供应商 / ollama_cloud && type=apikey 账号生效；其他账号
+// 无操作（国产与 ollama_cloud 在探针内按协议直接落标，不发网络请求）。
 // 探测本身在 goroutine 中执行（会发一次 HTTP 请求到上游），不会阻塞
 // 当前请求。探测错误仅记录日志，不向上下文传播：探测失败时标记保持缺失，
 // 网关会按"现状即证据"默认走 Responses。
@@ -1812,6 +1642,10 @@ func (h *AccountHandler) ApplyOAuthCredentials(c *gin.Context) {
 		return
 	}
 	if err := service.ValidateOpenAILongContextBillingExtra(existing.Platform, req.Extra); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	if err := service.ValidateOpenAIIgnoreDefaultServiceTierDowngradeAccountExtra(existing.Platform, existing.Type, req.Extra); err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
@@ -2270,6 +2104,10 @@ func (h *AccountHandler) BatchCreate(c *gin.Context) {
 	}
 	for _, item := range req.Accounts {
 		if err := service.ValidateOpenAILongContextBillingExtra(item.Platform, item.Extra); err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		if err := service.ValidateOpenAIIgnoreDefaultServiceTierDowngradeExtra(item.Platform, item.Extra); err != nil {
 			response.ErrorFrom(c, err)
 			return
 		}
@@ -3147,6 +2985,19 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 	// TypeSafe accounts serve only the native System One model.
 	if account.IsTypeSafe() {
 		response.Success(c, []claude.Model{{ID: typesafe.JevLatestModel, Type: "model", DisplayName: typesafe.JevLatestModel}})
+		return
+	}
+
+	if account.IsOllamaCloud() && len(account.GetModelMapping()) == 0 {
+		allowed := account.GetOllamaCloudOutboundModels()
+		if len(allowed) == 0 {
+			allowed = service.DefaultOllamaCloudModelIDs()
+		}
+		models := make([]claude.Model, 0, len(allowed))
+		for _, id := range allowed {
+			models = append(models, claude.Model{ID: id, Type: "model", DisplayName: id})
+		}
+		response.Success(c, models)
 		return
 	}
 

@@ -1,7 +1,11 @@
 <template>
   <AppLayout>
     <div class="space-y-6">
-      <UsageStatsCards :stats="usageStats" :show-account-cost="false" :strike-standard-cost="true" />
+      <UsageStatsCards v-if="usageStats" :stats="usageStats" :show-account-cost="false" :strike-standard-cost="true" />
+
+      <p v-else class="card p-4 text-sm text-gray-500" role="status">
+        {{ endpointStatsLoading ? t('common.loading') : t('usage.statsUnavailable') }}
+      </p>
 
       <div class="space-y-4">
         <div class="card p-4">
@@ -58,6 +62,7 @@
             :show-source-toggle="false"
             :show-metric-toggle="true"
             :enable-breakdown="false"
+            :show-account-cost="false"
             :title="t('usage.endpointDistribution')"
             :start-date="startDate"
             :end-date="endDate"
@@ -223,9 +228,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { FeatureFlags, resolveFeatureFlag } from '@/utils/featureFlags'
-import { enterpriseAPI, keysAPI, usageAPI, userGroupsAPI } from '@/api'
-import { useAuthStore } from '@/stores/auth'
-import { Permission } from '@/utils/permissions'
+import { keysAPI, usageAPI, userGroupsAPI } from '@/api'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import Select, { type SelectOption } from '@/components/common/Select.vue'
@@ -254,14 +257,11 @@ import type {
   UsageStatsResponse,
   UserErrorRequest,
 } from '@/types'
-import type { ScopedUsageLog } from '@/api'
 import type { Column } from '@/components/common/types'
 import { COMMON_ERROR_STATUS_CODES } from '@/utils/errorBadges'
 
 const { t } = useI18n()
 const appStore = useAppStore()
-const authStore = useAuthStore()
-const canViewRoutingAccount = computed(() => authStore.hasPermission(Permission.EnterpriseUsage))
 
 type DistributionMetric = 'tokens' | 'actual_cost'
 type EndpointSource = 'inbound' | 'upstream' | 'path'
@@ -334,6 +334,7 @@ const applyErrorFilters = () => {
 let abortController: AbortController | null = null
 let chartReqSeq = 0
 let statsReqSeq = 0
+let errorReqSeq = 0
 let modelStatsReqSeq = 0
 
 const formatLocalDate = (date: Date): string =>
@@ -454,11 +455,9 @@ const loadLogs = async () => {
   abortController = controller
   loading.value = true
   try {
-    const res = canViewRoutingAccount.value
-      ? await enterpriseAPI.listUsageLogs(buildUsageListParams(pagination.page, pagination.page_size))
-      : await usageAPI.query(buildUsageListParams(pagination.page, pagination.page_size), {
-          signal: controller.signal,
-        })
+    const res = await usageAPI.query(buildUsageListParams(pagination.page, pagination.page_size), {
+      signal: controller.signal,
+    })
     if (!controller.signal.aborted) {
       usageLogs.value = res.items
       pagination.total = res.total
@@ -474,6 +473,7 @@ const loadLogs = async () => {
 
 const loadStats = async () => {
   const seq = ++statsReqSeq
+  usageStats.value = null
   endpointStatsLoading.value = true
   try {
     const stats = await usageAPI.getStats(normalizedFilters.value)
@@ -672,9 +672,7 @@ const exportToCSV = async () => {
     const exportParams = buildUsageListParams(1, EXPORT_PAGE_SIZE)
     const totalPages = Math.ceil(pagination.total / EXPORT_PAGE_SIZE)
     for (let page = 1; page <= totalPages; page++) {
-const response = canViewRoutingAccount.value
-        ? await enterpriseAPI.listUsageLogs({ ...exportParams, page })
-        : await queryExportPage({ ...exportParams, page })
+      const response = await queryExportPage({ ...exportParams, page })
       allLogs.push(...response.items)
     }
     if (allLogs.length === 0) {
@@ -684,7 +682,6 @@ const response = canViewRoutingAccount.value
     const headers = [
       'Time',
       'API Key Name',
-      ...(canViewRoutingAccount.value ? ['Selected Account'] : []),
       'Model',
       'Reasoning Effort',
       'Inbound Endpoint',
@@ -704,7 +701,6 @@ const response = canViewRoutingAccount.value
     const rows = allLogs.map((log) => [
       log.created_at,
       log.api_key?.name || '',
-      ...(canViewRoutingAccount.value ? [(log as ScopedUsageLog).account?.name || '****'] : []),
       log.model,
       formatReasoningEffort(log.reasoning_effort),
       log.inbound_endpoint || '',
@@ -747,7 +743,6 @@ const HIDDEN_COLUMNS_KEY = 'user-usage-hidden-columns'
 
 const allColumns = computed<Column[]>(() => [
   { key: 'api_key', label: t('usage.apiKeyFilter'), sortable: false },
-  ...(canViewRoutingAccount.value ? [{ key: 'account', label: t('enterprise.hitAccount'), sortable: false }] : []),
   { key: 'model', label: t('usage.model'), sortable: true },
   { key: 'reasoning_effort', label: t('usage.reasoningEffort'), sortable: false },
   { key: 'endpoint', label: t('usage.endpoint'), sortable: false },
@@ -877,12 +872,15 @@ const resetErrorRows = () => {
   if (activeTab.value === 'errors') {
     void loadErrors()
   } else {
+    ++errorReqSeq
+    errorLoading.value = false
     errorRows.value = []
     errorTotal.value = 0
   }
 }
 
 const loadErrors = async () => {
+  const seq = ++errorReqSeq
   errorLoading.value = true
   try {
     const resp = await usageAPI.listMyErrorRequests({
@@ -897,13 +895,17 @@ const loadErrors = async () => {
       sort_by: errorSortBy.value,
       sort_order: errorSortOrder.value,
     })
+    if (seq !== errorReqSeq) return
     errorRows.value = resp.items
     errorTotal.value = resp.total
   } catch (error) {
+    if (seq !== errorReqSeq) return
+    errorRows.value = []
+    errorTotal.value = 0
     console.error('[UsageView] loadErrors failed:', error)
     appStore.showError(t('usage.errors.failedToLoad'))
   } finally {
-    errorLoading.value = false
+    if (seq === errorReqSeq) errorLoading.value = false
   }
 }
 
@@ -939,6 +941,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  ++errorReqSeq
   abortController?.abort()
   document.removeEventListener('click', handleColumnClickOutside)
 })

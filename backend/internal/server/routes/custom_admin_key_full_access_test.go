@@ -75,7 +75,7 @@ func TestAdminFullAccessCreationRequiresHTTPConfirmation(t *testing.T) {
 		r := gin.New()
 		auth := middleware.AdminAuthMiddleware(func(c *gin.Context) {
 			c.Set("auth_method", service.AuditAuthMethodJWT)
-			c.Set(string(middleware.ContextKeyUserRole), service.RoleSuperAdmin)
+			c.Set(string(middleware.ContextKeyUserRole), service.RoleAdmin)
 			c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 9})
 			c.Next()
 		})

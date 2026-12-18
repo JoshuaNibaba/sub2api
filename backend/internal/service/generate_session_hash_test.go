@@ -173,8 +173,7 @@ func TestGenerateSessionHash_MetadataOverridesSessionContext(t *testing.T) {
 	parsed := mustParseSessionHashRequest(t, anthropicSessionBody(nil, []any{msg("user", "hello")}, metadata), &SessionContext{ClientIP: "192.168.1.1", UserAgent: "Mozilla/5.0", APIKeyID: 100})
 
 	hash := svc.GenerateSessionHash(parsed)
-	require.Equal(t, xiuExplicitRoutingKey(parsed), hash)
-	require.NotEqual(t, "123e4567-e89b-12d3-a456-426614174000", hash, "authenticated routing scopes the explicit session to its API key")
+	require.Equal(t, "123e4567-e89b-12d3-a456-426614174000", hash, "metadata session_id should take priority over SessionContext")
 }
 
 func TestGenerateSessionHash_MetadataJSON_HasHighestPriority(t *testing.T) {

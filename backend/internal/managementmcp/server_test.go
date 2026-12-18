@@ -39,13 +39,11 @@ func (a *testTokenAuth) Authenticate(_ context.Context, token string) (*service.
 func newTestEndpoint(dispatcher http.Handler) (*gin.Engine, *testTokenAuth) {
 	gin.SetMode(gin.TestMode)
 	auth := &testTokenAuth{principals: map[string]*service.MCPPrincipal{
-		"reader":          {UserID: 1, GrantID: "one", Role: service.RoleUser, Scope: service.MCPScopeUser, ReadOnly: true},
-		"writer":          {UserID: 1, GrantID: "two", Role: service.RoleUser, Scope: service.MCPScopeUser},
-		"other":           {UserID: 2, GrantID: "three", Role: service.RoleUser, Scope: service.MCPScopeUser},
-		"admin":           {UserID: 3, GrantID: "four", Role: service.RoleAdmin, Scope: service.MCPScopeAdmin},
-		"admin-reader":    {UserID: 3, GrantID: "five", Role: service.RoleAdmin, Scope: service.MCPScopeAdmin, ReadOnly: true},
-		"super-admin":     {UserID: 4, GrantID: "six", Role: service.RoleSuperAdmin, Scope: service.MCPScopeAdmin},
-		"enterprise-user": {UserID: 5, GrantID: "seven", Role: service.RoleEnterpriseUser, Scope: service.MCPScopeUser},
+		"reader":       {UserID: 1, GrantID: "one", Role: service.RoleUser, Scope: service.MCPScopeUser, ReadOnly: true},
+		"writer":       {UserID: 1, GrantID: "two", Role: service.RoleUser, Scope: service.MCPScopeUser},
+		"other":        {UserID: 2, GrantID: "three", Role: service.RoleUser, Scope: service.MCPScopeUser},
+		"admin":        {UserID: 3, GrantID: "four", Role: service.RoleAdmin, Scope: service.MCPScopeAdmin},
+		"admin-reader": {UserID: 3, GrantID: "five", Role: service.RoleAdmin, Scope: service.MCPScopeAdmin, ReadOnly: true},
 	}}
 	r := gin.New()
 	r.Any("/api/v1/mcp", Authenticate(auth, []string{"https://console.example"}, func(context.Context) (string, error) {
@@ -102,7 +100,7 @@ func TestMCPInitializeAndPermissionFilteredDiscovery(t *testing.T) {
 		token              string
 		hasAdmin, hasWrite bool
 	}{
-		{"reader", false, false}, {"writer", false, true}, {"admin", true, true}, {"admin-reader", true, false}, {"super-admin", true, true}, {"enterprise-user", false, true},
+		{"reader", false, false}, {"writer", false, true}, {"admin", true, true}, {"admin-reader", true, false},
 	} {
 		t.Run(tc.token, func(t *testing.T) {
 			status, listed := rpc(t, r, tc.token, "tools/list", map[string]any{})

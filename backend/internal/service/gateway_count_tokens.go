@@ -66,6 +66,17 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 		return nil
 	}
 
+	// Anthropic Vertex service_account 账号的 /v1/messages 有专属 Vertex builder，但
+	// count_tokens 没有：继续执行会把 Google access token 当 x-api-key 发往
+	// api.anthropic.com，401 后 HandleUpstreamError 还会永久禁用账号。
+	// 与 Bedrock/Antigravity 同口径提前 404 让客户端回落本地估算；守卫必须放在
+	// validateClaude55Request 之后以保留其既有 400 invalid_request_error 契约，并带
+	// PlatformAnthropic 限定，避免提前命中 Gemini service_account 的既有拦截。
+	if account != nil && account.Platform == PlatformAnthropic && account.IsVertexServiceAccount() {
+		s.countTokensError(c, http.StatusNotFound, "not_found_error", "count_tokens endpoint is not supported for this platform")
+		return nil
+	}
+
 	body := parsed.Body.Bytes()
 	replaceBody := func(next []byte) error {
 		if err := parsed.ReplaceBody(next); err != nil {
@@ -110,6 +121,27 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 		if err := replaceBody(enforceCacheControlLimit(body)); err != nil {
 			return err
 		}
+	}
+
+	// Antigravity 账户不支持 count_tokens，返回 404 让客户端 fallback 到本地估算。
+	// Gemini 账户同理，且本链按 Anthropic 上游拼地址，绝不能携带其凭据发出请求。
+	// 返回 nil 避免 handler 层记录为错误，也不设置 ops 上游错误上下文。
+	if account.Platform == PlatformAntigravity || account.Platform == PlatformGemini {
+		s.countTokensError(c, http.StatusNotFound, "not_found_error", "count_tokens endpoint is not supported for this platform")
+		return nil
+	}
+
+	// 多协议 API Key 供应商（国产厂商、聚合平台、Ollama Cloud）的 Anthropic 兼容层均未
+	// 提供 /v1/messages/count_tokens：与 OpenAI 族链 ForwardCountTokensAsAnthropic 同口径
+	// 本地估算，不发上游（跨族账号池会把这类账号交给本链，转发只会常态 404）。
+	if account.IsMultiProtocolAPIKey() {
+		estimated, err := estimateAnthropicCountTokensLocally(body)
+		if err != nil {
+			s.countTokensError(c, http.StatusBadRequest, "invalid_request_error", "Failed to parse request body")
+			return fmt.Errorf("count_tokens: estimate input tokens locally: %w", err)
+		}
+		c.JSON(http.StatusOK, gin.H{"input_tokens": estimated})
+		return nil
 	}
 
 	// 应用模型映射：
@@ -159,10 +191,11 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 	acceptedWireBody := wireBody
 
 	// 获取代理URL（自定义 base URL 模式下，proxy 通过 buildCustomRelayURL 作为查询参数传递）
-	proxyURL, err := guardedAnthropicProxyURL(account)
-	if err != nil {
-		s.countTokensError(c, http.StatusBadGateway, "upstream_error", "Account proxy is unavailable")
-		return err
+	proxyURL := ""
+	if account.ProxyID != nil && account.Proxy != nil {
+		if !account.IsCustomBaseURLEnabled() || account.GetCustomBaseURL() == "" {
+			proxyURL = account.Proxy.URL()
+		}
 	}
 
 	// 发送请求
@@ -187,7 +220,7 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 	}
 
 	// 检测 thinking block 签名错误（400）并重试一次（过滤 thinking blocks）
-	if resp.StatusCode == 400 && !xiuClientOwnsThinkingRecovery(c, resp.StatusCode, respBody) && s.shouldRectifySignatureError(ctx, account, respBody, reqModel) {
+	if resp.StatusCode == 400 && s.shouldRectifySignatureError(ctx, account, respBody, reqModel) {
 		logger.LegacyPrintf("service.gateway", "Account %d: detected thinking block signature error on count_tokens, retrying with filtered thinking blocks", account.ID)
 
 		filteredBody := FilterThinkingBlocksForRetry(body, reqModel)
@@ -222,9 +255,7 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 	// 处理错误响应
 	if resp.StatusCode >= 400 {
 		// 标记账号状态（429/529等）；传入实际发往上游的模型，临时不可调度规则才能按模型隔离
-		if s.rateLimitService != nil && !xiuClientOwnsThinkingRecovery(c, resp.StatusCode, respBody) {
-			s.rateLimitService.HandleUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody, reqModel)
-		}
+		s.rateLimitService.HandleUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody, reqModel)
 
 		upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(respBody))
 		upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
@@ -248,11 +279,6 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 				account.Type,
 				truncateForLog(respBody, s.cfg.Gateway.LogUpstreamErrorBodyMaxBytes),
 			)
-		}
-
-		// CC recognises this error text and owns the display downgrade/retry.
-		if xiuWriteThinkingRecoveryError(c, resp, respBody) {
-			return fmt.Errorf("upstream thinking capability error: %d", resp.StatusCode)
 		}
 
 		// 返回简化的错误响应
@@ -294,10 +320,9 @@ func (s *GatewayService) forwardCountTokensAnthropicAPIKeyPassthrough(ctx contex
 		return err
 	}
 
-	proxyURL, err := guardedAccountProxyURL(account)
-	if err != nil {
-		s.countTokensError(c, http.StatusBadGateway, "upstream_error", "Account proxy is unavailable")
-		return err
+	proxyURL := ""
+	if account.ProxyID != nil && account.Proxy != nil {
+		proxyURL = account.Proxy.URL()
 	}
 
 	resp, err := s.httpUpstream.DoWithTLS(upstreamReq, proxyURL, account.ID, account.Concurrency, s.tlsFPProfileService.ResolveTLSProfile(account))
@@ -405,14 +430,19 @@ func (s *GatewayService) buildCountTokensRequestAnthropicAPIKeyPassthrough(
 	token string,
 ) (*http.Request, error) {
 	body = stripDeferredToolCacheControl(body)
+	// 与 buildUpstreamRequestAnthropicAPIKeyPassthrough 同源的 base 协议化：
+	// CN/多协议账号按协议 base 拼 /v1/messages/count_tokens（无 ?beta=true）；
+	// classic anthropic 保持 GetBaseURL()+"/v1/messages/count_tokens?beta=true"。
 	targetURL := claudeAPICountTokensURL
 	baseURL := getAnthropicGatewayBaseURL(account)
-	if baseURL != "" {
-		validatedURL, err := s.validateUpstreamBaseURL(baseURL)
+	if account.Type == AccountTypeAPIKey {
+		protocolTargetURL, err := s.anthropicUpstreamTargetURL(account, "/v1/messages/count_tokens")
 		if err != nil {
 			return nil, err
 		}
-		targetURL = validatedURL + "/v1/messages/count_tokens?beta=true"
+		if protocolTargetURL != "" {
+			targetURL = protocolTargetURL
+		}
 	}
 	body = sanitizeCountTokensRequestBody(body)
 
@@ -455,15 +485,15 @@ func (s *GatewayService) buildCountTokensRequestAnthropicAPIKeyPassthrough(
 	// targetURL 的 base 取值），其余保持 extra/default 行为。
 	setAnthropicAPIKeyAuthHeader(req.Header, account, token, baseURL)
 
-	if req.Header.Get("content-type") == "" {
-		req.Header.Set("content-type", "application/json")
+	if getHeaderRaw(req.Header, "content-type") == "" {
+		setHeaderRaw(req.Header, "content-type", "application/json")
 	}
-	if req.Header.Get("anthropic-version") == "" {
-		req.Header.Set("anthropic-version", "2023-06-01")
+	if getHeaderRaw(req.Header, "anthropic-version") == "" {
+		setHeaderRaw(req.Header, "anthropic-version", "2023-06-01")
 	}
 
 	// 账号级请求头覆写（最终生效，覆盖上面所有来源的同名头）
-	account.ApplyHeaderOverrides(req.Header)
+	account.ApplyHeaderOverrides(req.Context(), req.Header)
 	filterSonnet55ToolsetBetaHeader(req.Header, body, gjson.GetBytes(body, "model").String())
 
 	return req, nil
@@ -471,23 +501,21 @@ func (s *GatewayService) buildCountTokensRequestAnthropicAPIKeyPassthrough(
 
 // buildCountTokensRequest 构建 count_tokens 上游请求
 func (s *GatewayService) buildCountTokensRequest(ctx context.Context, c *gin.Context, account *Account, body []byte, token, tokenType, modelID string, mimicClaudeCode bool) (*http.Request, []byte, error) {
-	if _, err := guardedAccountProxyURL(account); err != nil {
-		return nil, nil, err
-	}
 	body = stripDeferredToolCacheControl(body)
-	xiuStoreRequestClass(c, body, modelID)
-	xiuObserveThinkingClient(ctx, c, body)
-	// 确定目标 URL
+	// 确定目标 URL。base 协议化与 buildUpstreamRequest 同源：CN/多协议账号
+	//（api_protocol=anthropic/adaptive）按 {base}/v1/messages/count_tokens 拼、
+	// 不带 ?beta=true；classic anthropic 保持 GetBaseURL()+...?beta=true。认证与
+	// 本次实际选用的 base 同源（getAnthropicGatewayBaseURL）。
 	targetURL := claudeAPICountTokensURL
 	baseURL := ""
 	if account.Type == AccountTypeAPIKey {
 		baseURL = getAnthropicGatewayBaseURL(account)
-		if baseURL != "" {
-			validatedURL, err := s.validateUpstreamBaseURL(baseURL)
-			if err != nil {
-				return nil, nil, err
-			}
-			targetURL = validatedURL + "/v1/messages/count_tokens?beta=true"
+		protocolTargetURL, err := s.anthropicUpstreamTargetURL(account, "/v1/messages/count_tokens")
+		if err != nil {
+			return nil, nil, err
+		}
+		if protocolTargetURL != "" {
+			targetURL = protocolTargetURL
 		}
 	} else if account.IsCustomBaseURLEnabled() {
 		customURL := account.GetCustomBaseURL()
@@ -512,21 +540,15 @@ func (s *GatewayService) buildCountTokensRequest(ctx context.Context, c *gin.Con
 	if s.settingService != nil {
 		ctEnableFP, ctEnableMPT, _ = s.settingService.GetGatewayForwardingSettings(ctx)
 	}
-	if xiuFeatureEnabled(account, "xiu_identity_enabled") {
-		ctEnableFP, ctEnableMPT = true, false
-	}
 	var ctFingerprint *Fingerprint
 	if account.IsOAuth() && s.identityService != nil {
 		fp, err := s.identityService.GetOrCreateFingerprint(ctx, account.ID, clientHeaders)
-		if err != nil && xiuFeatureEnabled(account, "xiu_identity_enabled") {
-			return nil, nil, fmt.Errorf("stable account identity unavailable: %w", err)
-		}
 		if err == nil {
 			ctFingerprint = fp
 			if !ctEnableMPT {
 				accountUUID := account.GetExtraString("account_uuid")
 				if accountUUID != "" && fp.ClientID != "" {
-					if newBody, err := s.xiuRewriteRequestUserID(ctx, c, body, account, accountUUID, fp); err == nil && len(newBody) > 0 {
+					if newBody, err := s.identityService.RewriteUserIDWithMasking(ctx, body, account, accountUUID, fp.ClientID, fp.UserAgent); err == nil && len(newBody) > 0 {
 						body = newBody
 					}
 				}
@@ -541,20 +563,16 @@ func (s *GatewayService) buildCountTokensRequest(ctx context.Context, c *gin.Con
 	}
 	// 一致性铁律：同一次请求内只取一次 mimic UA，billing cc_version 与出站
 	// User-Agent 头共用这一个字符串（同 buildUpstreamRequest）。
-	ctMimicUserAgent := s.xiuMimicUserAgent(account, mimicClaudeCode)
+	ctMimicUserAgent := claude.DefaultUserAgent()
 	if billingUA := effectiveBillingUserAgent(ctMimicUserAgent, tokenType, mimicClaudeCode, billingFingerprint); billingUA != "" {
 		body = syncBillingHeaderVersion(body, billingUA)
 	}
 
-	if xiuFeatureEnabled(account, "xiu_identity_enabled") {
-		ctMimicUserAgent = xiuInferenceUserAgent(s.xiuCLIProfileFor(account))
-		body = syncBillingHeaderVersion(body, ctMimicUserAgent)
-	}
 	// === 计算最终 anthropic-beta header（先于 body sanitize 与 CCH 签名）===
 	// 顺序约束同 buildUpstreamRequest。
 	ctEffectiveDropSet := mergeDropSets(s.getBetaPolicyFilterSet(ctx, c, account, modelID))
-	finalBetaHeader, finalBetaShouldSet := s.computeFinalCountTokensAnthropicBetaForAccount(
-		account, tokenType, mimicClaudeCode, modelID, clientHeaders, body, ctEffectiveDropSet,
+	finalBetaHeader, finalBetaShouldSet := s.computeFinalCountTokensAnthropicBeta(
+		tokenType, mimicClaudeCode, modelID, clientHeaders, body, ctEffectiveDropSet,
 	)
 
 	// 账号覆写了 anthropic-beta 时，覆写值即最终上游值：净化以覆写值为准
@@ -568,17 +586,7 @@ func (s *GatewayService) buildCountTokensRequest(ctx context.Context, c *gin.Con
 		body = sanitized
 	}
 
-	// Keep the mapped identity for headers/observations, while the count_tokens
-	// wire schema excludes metadata. Sign only the final sanitized JSON below.
-	identityBody := body
 	body = sanitizeCountTokensRequestBody(body)
-	if tokenType == "oauth" && xiuFeatureEnabled(account, "xiu_identity_enabled") {
-		if xiuFeatureEnabled(account, "xiu_wire_order_enabled") {
-			body = xiuOrderInferenceBody(body, xiuMimicCLIVersion(s.xiuCLIProfileFor(account)))
-		}
-		body = xiuSignCCH(body, xiuMimicCLIVersion(s.xiuCLIProfileFor(account)))
-	}
-	xiuObserveThinkingDisplay(c, body)
 
 	req, err := http.NewRequestWithContext(ctx, "POST", targetURL, bytes.NewReader(body))
 	if err != nil {
@@ -624,13 +632,8 @@ func (s *GatewayService) buildCountTokensRequest(ctx context.Context, c *gin.Con
 	// OAuth + mimic Claude Code：强制注入 CLI 指纹 header
 	if tokenType == "oauth" && mimicClaudeCode {
 		applyClaudeCodeMimicHeaders(req, false, ctMimicUserAgent)
-		s.xiuApplyIdentityHeaders(c, req, account, identityBody, modelID)
 	}
 
-	if tokenType == "oauth" {
-		s.xiuAlignNativeRequest(c, req, account, identityBody, modelID)
-	}
-	xiuCopyClientContextHeaders(c, req)
 	// 写入最终 anthropic-beta header（Del 一次避免白名单透传值残留）
 	deleteHeaderAllForms(req.Header, "anthropic-beta")
 	if finalBetaShouldSet {
@@ -639,7 +642,7 @@ func (s *GatewayService) buildCountTokensRequest(ctx context.Context, c *gin.Con
 
 	// 同步 X-Claude-Code-Session-Id 头：取 body 中已处理的 metadata.user_id 的 session_id 覆盖
 	if sessionHeader := getHeaderRaw(req.Header, "X-Claude-Code-Session-Id"); sessionHeader != "" {
-		if uid := gjson.GetBytes(identityBody, "metadata.user_id").String(); uid != "" {
+		if uid := gjson.GetBytes(body, "metadata.user_id").String(); uid != "" {
 			if parsed := ParseMetadataUserID(uid); parsed != nil {
 				setHeaderRaw(req.Header, "X-Claude-Code-Session-Id", parsed.SessionID)
 			}
@@ -647,15 +650,11 @@ func (s *GatewayService) buildCountTokensRequest(ctx context.Context, c *gin.Con
 	}
 
 	// 账号级请求头覆写（仅 anthropic/openai api_key 账号启用时生效；OAuth 路径 no-op）
-	account.ApplyHeaderOverrides(req.Header)
+	account.ApplyHeaderOverrides(req.Context(), req.Header)
 	filterSonnet55ToolsetBetaHeader(req.Header, body, modelID)
-	if tokenType == "oauth" {
-		s.xiuSnapshotRequest(ctx, account, req, identityBody, ctFingerprint)
-		s.xiuAuditRequest(c, account, req, body)
-	}
 
 	if c != nil && tokenType == "oauth" {
-		c.Set(claudeMimicDebugInfoKey, buildClaudeMimicDebugLine(req, body, account, tokenType, mimicClaudeCode))
+		c.Set(claudeMimicDebugInfoKey, newClaudeMimicDebugLine(req, body, account, tokenType, mimicClaudeCode))
 	}
 	if s.debugClaudeMimicEnabled() {
 		logClaudeMimicDebug(req, body, account, tokenType, mimicClaudeCode)
@@ -667,8 +666,6 @@ func (s *GatewayService) buildCountTokensRequest(ctx context.Context, c *gin.Con
 func sanitizeCountTokensRequestBody(body []byte) []byte {
 	out := body
 	for _, path := range []string{
-		// Unlike Messages, count_tokens does not accept identity metadata.
-		"metadata",
 		"temperature",
 		"top_p",
 		"top_k",

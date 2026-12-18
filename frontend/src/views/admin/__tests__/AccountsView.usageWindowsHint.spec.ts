@@ -30,7 +30,7 @@ vi.mock('@/api/admin', () => ({
       toggleSchedulable: vi.fn()
     },
     proxies: {
-      getAll: getAllProxies
+      getAllWithCount: getAllProxies
     },
     groups: {
       getAll: getAllGroups
@@ -47,15 +47,8 @@ vi.mock('@/stores/app', () => ({
 }))
 
 vi.mock('@/stores/auth', () => ({
-  // These specs exercise the account table as a super administrator: nothing is
-  // redacted and every row action is available.
   useAuthStore: () => ({
-    token: 'test-token',
-    isSimpleMode: false,
-    isAdmin: true,
-    isSuperAdmin: true,
-    user: { id: 1 },
-    hasPermission: () => false
+    token: 'test-token'
   })
 }))
 

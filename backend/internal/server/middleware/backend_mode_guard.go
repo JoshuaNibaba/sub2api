@@ -18,7 +18,7 @@ func BackendModeUserGuard(settingService *service.SettingService) gin.HandlerFun
 			return
 		}
 		role, _ := GetUserRoleFromContext(c)
-		if service.IsStaffRole(role) {
+		if role == "admin" {
 			c.Next()
 			return
 		}

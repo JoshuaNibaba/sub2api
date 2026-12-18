@@ -73,7 +73,6 @@ type Handlers struct {
 
 // BuildInfo contains build-time information
 type BuildInfo struct {
-	Version     string
-	BaseVersion string // upstream release the build is based on (cmd/server/VERSION)
-	BuildType   string // "source" for manual builds, "release" for CI builds
+	Version   string
+	BuildType string // "source" for manual builds, "release" for CI builds
 }

@@ -32,10 +32,7 @@ func ensureSimpleModeAdminConcurrency(ctx context.Context, client *dbent.Client)
 
 	if _, err := client.User.Update().
 		Where(
-			dbuser.Or(
-				dbuser.RoleEQ(service.RoleSuperAdmin),
-				dbuser.RoleEQ(service.RoleAdmin),
-			),
+			dbuser.RoleEQ(service.RoleAdmin),
 			dbuser.ConcurrencyEQ(simpleModeLegacyAdminConcurrency),
 		).
 		SetConcurrency(simpleModeTargetAdminConcurrency).

@@ -53,12 +53,6 @@ vi.mock('@/stores/app', () => ({
   })
 }))
 
-const authState = vi.hoisted(() => ({ isSuperAdmin: true, user: { id: 1 } as { id: number } | null }))
-
-vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => authState
-}))
-
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
   return {
@@ -186,7 +180,6 @@ const getToggleStatusButton = (wrapper: ReturnType<typeof mountBulkDeleteView>, 
 describe('admin UsersView', () => {
   beforeEach(() => {
     vi.useRealTimers()
-    authState.isSuperAdmin = true
     localStorage.clear()
 
     listUsers.mockReset()
@@ -316,33 +309,6 @@ describe('admin UsersView', () => {
     wrapper.unmount()
   })
 
-  it.each([
-    { actor: 'super admin', isSuperAdmin: true, visible: { 1: false, 2: true, 3: true, 42: true } },
-    { actor: 'restricted admin', isSuperAdmin: false, visible: { 1: false, 2: false, 3: false, 42: true } }
-  ])('shows the disable button for staff accounts only to a super admin ($actor)', async ({ isSuperAdmin, visible }) => {
-    authState.isSuperAdmin = isSuperAdmin
-    listUsers.mockResolvedValue({
-      items: [
-        createAdminUser({ id: 1, role: 'super_admin' }),
-        createAdminUser({ id: 2, role: 'admin' }),
-        createAdminUser({ id: 3, role: 'super_admin' }),
-        createAdminUser({ id: 42 })
-      ],
-      total: 4, page: 1, page_size: 20, pages: 1
-    })
-    const wrapper = mountBulkDeleteView()
-    await flushPromises()
-
-    for (const [id, shown] of Object.entries(visible)) {
-      const hasButton = wrapper
-        .get(`[data-test="actions-${id}"]`)
-        .findAll('button')
-        .some((candidate) => /admin\.users\.(disable|enable)$/.test(candidate.text()))
-      expect(hasButton, `user ${id}`).toBe(shown)
-    }
-    wrapper.unmount()
-  })
-
   it('keeps the row untouched when toggling status fails', async () => {
     toggleStatus.mockRejectedValue(new Error('boom'))
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -436,7 +402,7 @@ describe('admin UsersView', () => {
     )
   })
 
-  it('clears usage current-page sort when switching to last_used_at server sort', async () => {
+  it('requests global usage sorting and clears it when switching to last_used_at', async () => {
     vi.useFakeTimers()
     localStorage.setItem('user-column-settings-version', '3')
     localStorage.setItem(
@@ -512,7 +478,11 @@ describe('admin UsersView', () => {
     await wrapper.get('[data-test="usage-sort-usage-today"]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.get('[data-test="row-order"]').text()).toBe('usage-first@example.com,last-used-first@example.com')
+    expect(listUsers).toHaveBeenLastCalledWith(1, 20, expect.objectContaining({ sort_by: 'usage_today', sort_order: 'desc' }), expect.any(Object))
+    // Keep server order even when the asynchronously loaded page costs disagree.
+    await vi.advanceTimersByTimeAsync(50)
+    await flushPromises()
+    expect(wrapper.get('[data-test="row-order"]').text()).toBe('last-used-first@example.com,usage-first@example.com')
     expect(localStorage.getItem('admin-users-usage-sort')).toContain('"key":"usage"')
 
     await wrapper.get('[data-test="sort-last-used"]').trigger('click')
@@ -529,6 +499,33 @@ describe('admin UsersView', () => {
       }),
       expect.any(Object)
     )
+  })
+
+  it('retains restored platform usage sorting across pages and resets the page on sort changes', async () => {
+    localStorage.setItem('user-column-settings-version', '3')
+    localStorage.setItem('user-hidden-columns', JSON.stringify(['balance_platform_quota', 'usage_anthropic', 'usage_openai', 'usage_gemini', 'usage_antigravity']))
+    localStorage.setItem('admin-users-usage-sort', JSON.stringify({ key: 'usage_openai', metric: 'total', order: 'asc' }))
+    listUsers.mockResolvedValue({ items: [createAdminUser()], total: 45, page: 1, page_size: 20, pages: 3 })
+    const wrapper = mountBulkDeleteView()
+    await flushPromises()
+    expect(listUsers).toHaveBeenLastCalledWith(1, 20, expect.objectContaining({ sort_by: 'usage_openai_total', sort_order: 'asc' }), expect.any(Object))
+    await wrapper.get('[data-test="next-page"]').trigger('click')
+    await flushPromises()
+    expect(listUsers).toHaveBeenLastCalledWith(2, 20, expect.objectContaining({ sort_by: 'usage_openai_total', sort_order: 'asc' }), expect.any(Object))
+    await wrapper.get('[data-test="usage-sort-trigger-usage"]').trigger('click')
+    await wrapper.get('[data-test="usage-sort-usage-today"]').trigger('click')
+    await flushPromises()
+    expect(listUsers).toHaveBeenLastCalledWith(1, 20, expect.objectContaining({ sort_by: 'usage_today', sort_order: 'desc' }), expect.any(Object))
+    await wrapper.get('[data-test="usage-sort-trigger-usage"]').trigger('click')
+    await wrapper.get('[data-test="usage-sort-usage-today"]').trigger('click')
+    await flushPromises()
+    expect(listUsers).toHaveBeenLastCalledWith(1, 20, expect.objectContaining({ sort_by: 'usage_today', sort_order: 'asc' }), expect.any(Object))
+    await wrapper.get('[data-test="usage-sort-trigger-usage"]').trigger('click')
+    await wrapper.get('[data-test="usage-sort-usage-today"]').trigger('click')
+    await flushPromises()
+    expect(listUsers).toHaveBeenLastCalledWith(1, 20, expect.objectContaining({ sort_by: 'created_at', sort_order: 'desc' }), expect.any(Object))
+    expect(localStorage.getItem('admin-users-usage-sort')).toBeNull()
+    wrapper.unmount()
   })
 
   it('keeps selected user IDs across pages and clears them after a successful bulk update', async () => {

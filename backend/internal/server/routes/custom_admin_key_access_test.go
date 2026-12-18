@@ -45,7 +45,7 @@ func (*scopedRouteModelSettings) Get(context.Context, string) (*service.Setting,
 }
 
 func (*scopedRouteUsers) GetByID(context.Context, int64) (*service.User, error) {
-	return &service.User{ID: 9, Role: service.RoleSuperAdmin, Status: service.StatusActive}, nil
+	return &service.User{ID: 9, Role: service.RoleAdmin, Status: service.StatusActive}, nil
 }
 func (*scopedRouteUsers) GetUserAvatar(context.Context, int64) (*service.UserAvatar, error) {
 	return nil, nil

@@ -261,7 +261,7 @@ func TestGatewayService_Forward_PreOutputSSEOverloadedErrorUsesSemantic529(t *te
 	require.Empty(t, rec.Body.String(), "pre-output overload must remain eligible for account failover")
 }
 
-func TestGatewayService_Forward_PostOutputSSEOverloadedPreservesUsageWithoutRetry(t *testing.T) {
+func TestGatewayService_Forward_PostOutputSSEOverloadedErrorKeepsExistingStatus(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	rec := httptest.NewRecorder()
@@ -292,60 +292,13 @@ func TestGatewayService_Forward_PostOutputSSEOverloadedPreservesUsageWithoutRetr
 
 	result, err := svc.Forward(context.Background(), c, newAnthropicOAuthAccountForPartialUsageTest(), parsed)
 	require.Error(t, err)
-	require.NotNil(t, result)
-	require.Equal(t, 1, result.Usage.InputTokens)
+	require.Nil(t, result)
 
 	var failoverErr *UpstreamFailoverError
-	require.NotErrorAs(t, err, &failoverErr)
-	var sseErr *sseStreamErrorEventError
-	require.ErrorAs(t, err, &sseErr)
-	require.Equal(t, 529, xiuSSEErrorStatus([]byte(sseErr.RawData)))
-	require.Contains(t, rec.Body.String(), "overloaded_error")
+	require.ErrorAs(t, err, &failoverErr)
+	require.Equal(t, http.StatusForbidden, failoverErr.StatusCode)
+	require.JSONEq(t, errorJSON, string(failoverErr.ResponseBody))
 	require.Zero(t, repo.tempCalls)
-	require.Contains(t, rec.Body.String(), "message_start")
-}
-
-func TestGatewayService_Forward_PostOutputSSE429PreservesUsageAndCooldown(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
-
-	body := []byte(`{"model":"claude-3-5-sonnet-latest","stream":true,"messages":[{"role":"user","content":"hello"}]}`)
-	parsed, err := ParseGatewayRequest(NewRequestBodyRef(body), PlatformAnthropic)
-	require.NoError(t, err)
-
-	const errorJSON = `{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}`
-	fixture := "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1}}}\n\n" +
-		"event: error\ndata: " + errorJSON + "\n\n"
-	upstream := &anthropicHTTPUpstreamRecorder{resp: &http.Response{
-		StatusCode: http.StatusOK,
-		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
-		Body:       io.NopCloser(strings.NewReader(fixture)),
-	}}
-	repo := &anthropic429Repo{}
-	cfg := &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}
-	svc := &GatewayService{
-		cfg:                  cfg,
-		responseHeaderFilter: compileResponseHeaderFilter(cfg),
-		httpUpstream:         upstream,
-		rateLimitService:     NewRateLimitService(repo, nil, cfg, nil, nil),
-		deferredService:      &DeferredService{},
-	}
-
-	result, err := svc.Forward(context.Background(), c, newAnthropicOAuthAccountForPartialUsageTest(), parsed)
-	require.Error(t, err)
-	require.NotNil(t, result)
-	require.Equal(t, 1, result.Usage.InputTokens)
-
-	var failoverErr *UpstreamFailoverError
-	require.NotErrorAs(t, err, &failoverErr)
-	var sseErr *sseStreamErrorEventError
-	require.ErrorAs(t, err, &sseErr)
-	require.Equal(t, 429, xiuSSEErrorStatus([]byte(sseErr.RawData)))
-	require.Contains(t, rec.Body.String(), "rate_limit_error")
-	require.Len(t, repo.resets, 1)
 	require.Contains(t, rec.Body.String(), "message_start")
 }
 
