@@ -145,10 +145,7 @@ func (s *openAIFirstOutputStage) prepareWrite(incoming int) error {
 	}
 	file, err := s.createTemp()
 	if err != nil {
-		// Unavailable temporary storage must not fail an otherwise valid stream.
-		// Keep buffering in memory under the same stage limit.
-		s.memoryOnly = true
-		return nil
+		return fmt.Errorf("create first-output spool: %w", err)
 	}
 	path := file.Name()
 	// Unlink before writing any request data. Unix keeps the file descriptor

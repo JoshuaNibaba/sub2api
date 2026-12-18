@@ -19,7 +19,6 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/openaivideo"
 	"github.com/Wei-Shaw/sub2api/internal/platform/liveattestation"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/cespare/xxhash/v2"
@@ -62,7 +61,7 @@ const (
 	// 陈旧版本可能被优先丢弃（HTTP 200 + 流内 server_is_overloaded）；非官方客户端配不出
 	// 官方身份时整体回退到本常量，因此它必须跟随官方 CLI 的当前发布版本，
 	// 落后多个版本会让这些请求稳定落在被优先丢弃的一侧。
-	codexCLIVersion = "0.177.3"
+	codexCLIVersion = "0.146.0"
 	// Codex 限额快照仅用于后台展示/诊断，不需要每个成功请求都立即落库。
 	openAICodexSnapshotPersistMinInterval = 30 * time.Second
 	// 配额自动暂停时，超过该时长仍未刷新的 used% 快照视为陈旧，不再据此暂停账号。
@@ -228,22 +227,10 @@ type OpenAIUsage struct {
 	ImageCacheReadTokens        int `json:"image_cache_read_tokens,omitempty"`
 	OutputTokens                int `json:"output_tokens"`
 	CacheCreationInputTokens    int `json:"cache_creation_input_tokens,omitempty"`
-	CacheCreation5mTokens       int `json:"cache_creation_5m_tokens,omitempty"`
-	CacheCreation1hTokens       int `json:"cache_creation_1h_tokens,omitempty"`
 	CacheCreation30mInputTokens int `json:"cache_creation_30m_input_tokens,omitempty"`
 	CacheCreation12hInputTokens int `json:"cache_creation_12h_input_tokens,omitempty"`
 	CacheReadInputTokens        int `json:"cache_read_input_tokens,omitempty"`
 	ImageOutputTokens           int `json:"image_output_tokens,omitempty"`
-
-	// Per-turn service-tier metadata for multi-turn loops (e.g. server-side video_read)
-	// so each turn is priced using its own credential-resolved tier.
-	RequestedServiceTier  string `json:"-"`
-	ObservedServiceTier   string `json:"-"`
-	HasTurnServiceTier    bool   `json:"-"`
-	BillingServiceTier    string `json:"-"`
-	HasBillingServiceTier bool   `json:"-"`
-
-	cacheCreationInputTokensPresent bool
 }
 
 // OpenAIForwardResult represents the result of forwarding
@@ -253,11 +240,7 @@ type OpenAIForwardResult struct {
 	// UpstreamHeaders 是直接上游的响应头，用于按账户配置解析上游请求标识。
 	UpstreamHeaders http.Header
 	Usage           OpenAIUsage
-	// TurnUsages preserves per-turn usage slices for server-side multi-turn loops
-	// (such as video_read) so context-tier pricing evaluates each turn individually
-	// while Usage retains the client-facing aggregate totals.
-	TurnUsages []OpenAIUsage
-	Model      string // 原始模型（用于响应和日志显示）
+	Model           string // 原始模型（用于响应和日志显示）
 	// BillingModel is the model used for cost calculation.
 	// When non-empty, CalculateCost uses this instead of Model.
 	// This is set by the Anthropic Messages conversion path where
@@ -320,7 +303,6 @@ type OpenAIForwardResult struct {
 
 	wsReplayInput                []json.RawMessage
 	wsReplayInputExists          bool
-	wsReplayOutputsComplete      bool
 	wsAccountFailoverReplayInput []json.RawMessage
 }
 
@@ -500,7 +482,6 @@ type OpenAIGatewayService struct {
 	openaiProxyStreamCircuitOnce   sync.Once
 	openaiWSPassthroughDialerOnce  sync.Once
 	openaiModelTransientOnce       sync.Once
-	openaiVideoStoreOnce           sync.Once
 	agentIdentityTaskMu            sync.Mutex
 	openaiWSPool                   *openAIWSConnPool
 	openaiWSStateStore             OpenAIWSStateStore
@@ -509,8 +490,6 @@ type OpenAIGatewayService struct {
 	openaiWSSessionPreemptions     openAIWSSessionPreemptRegistry
 	openaiAccountStats             *openAIAccountRuntimeStats
 	openaiModelTransient           *openAIAccountModelTransientState
-	openaiVideoStore               *openaivideo.Store
-	openaiVideoOptInCache          openAIVideoGroupOptInCache
 	openaiProxyStreamCircuit       *openAIProxyStreamCircuit
 	openaiProxyStreamFailOpenLogAt atomic.Int64
 
@@ -526,7 +505,6 @@ type OpenAIGatewayService struct {
 	openaiWSRetryMetrics                openAIWSRetryMetrics
 	responseHeaderFilter                *responseheaders.CompiledHeaderFilter
 	codexSnapshotThrottle               *accountWriteThrottle
-	modelAvailabilityDiagCache          modelAvailabilityDiagnosisCache
 	openAIModelsCache                   openAIModelsCache
 	openaiCompatSessionResponses        sessionMemoryCache
 	openaiCompatAnthropicDigestSessions sessionMemoryCache
@@ -666,11 +644,6 @@ func (s *OpenAIGatewayService) checkChannelPricingRestriction(ctx context.Contex
 	if groupID == nil || s.channelService == nil || requestedModel == "" {
 		return false
 	}
-	if openAICompositePoolActive(ctx) {
-		return checkCompositePoolChannelPricingRestriction(ctx, func(candCtx context.Context) bool {
-			return s.checkChannelPricingRestriction(candCtx, groupID, requestedModel)
-		})
-	}
 	mapping := s.channelService.ResolveChannelMapping(ctx, *groupID, requestedModel)
 	billingModel := billingModelForRestriction(mapping.BillingModelSource, requestedModel, mapping.MappedModel)
 	if billingModel == "" {
@@ -680,28 +653,14 @@ func (s *OpenAIGatewayService) checkChannelPricingRestriction(ctx context.Contex
 }
 
 func (s *OpenAIGatewayService) isUpstreamModelRestrictedByChannel(ctx context.Context, groupID int64, account *Account, requestedModel string, requireCompact bool) bool {
-	if s.channelService == nil || account == nil {
+	if s.channelService == nil {
 		return false
 	}
-	poolActive := openAICompositePoolActive(ctx)
 	if compactForwardModel, ok := openAIForwardModelFromContext(ctx); ok {
-		if !poolActive {
-			requestedModel = compactForwardModel.model
-		}
+		requestedModel = compactForwardModel.model
 		requireCompact = compactForwardModel.useCompactModelMapping
 	}
-	if poolActive && account.Platform != "" {
-		ctx = WithResolvedTargetPlatform(ctx, account.Platform)
-		if mapping := s.channelService.ResolveChannelMapping(ctx, groupID, requestedModel); mapping.Mapped {
-			requestedModel = mapping.MappedModel
-		}
-	}
-	var upstreamModel string
-	if account.Platform == PlatformAntigravity {
-		upstreamModel = mapAntigravityModel(account, requestedModel)
-	} else {
-		upstreamModel = resolveOpenAIAccountUpstreamModelForRequest(account, requestedModel, requireCompact)
-	}
+	upstreamModel := resolveOpenAIAccountUpstreamModelForRequest(account, requestedModel, requireCompact)
 	if upstreamModel == "" {
 		return false
 	}
@@ -757,9 +716,6 @@ func (s *OpenAIGatewayService) CloseOpenAIWSPool() {
 	s.openaiCompatAnthropicDigestSessions.Close()
 	if s.openaiWSPool != nil {
 		s.openaiWSPool.Close()
-	}
-	if store := s.VideoStore(); store != nil {
-		store.Stop()
 	}
 }
 

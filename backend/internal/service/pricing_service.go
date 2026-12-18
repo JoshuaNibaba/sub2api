@@ -91,23 +91,6 @@ var (
 		Mode:                                "chat",
 		SupportsPromptCaching:               true,
 	}
-	openAIGPT62AstraFallbackPricing = &LiteLLMModelPricing{
-		InputCostPerToken:                   8e-6,
-		InputCostPerTokenPriority:           16e-6,
-		OutputCostPerToken:                  40e-6,
-		OutputCostPerTokenPriority:          80e-6,
-		CacheCreationInputTokenCost:         10e-6,
-		CacheCreationInputTokenCostPriority: 20e-6,
-		CacheReadInputTokenCost:             0.4e-6,
-		CacheReadInputTokenCostPriority:     0.8e-6,
-		LongContextInputTokenThreshold:      272_000,
-		LongContextInputCostMultiplier:      2,
-		LongContextOutputCostMultiplier:     1.5,
-		SupportsServiceTier:                 true,
-		LiteLLMProvider:                     "openai",
-		Mode:                                "chat",
-		SupportsPromptCaching:               true,
-	}
 	openAIGPT61SolFallbackPricing = &LiteLLMModelPricing{
 		InputCostPerToken:                   2e-6,
 		InputCostPerTokenPriority:           4e-6,
@@ -249,17 +232,10 @@ var (
 	}
 )
 
-// tokenPriceOverrides tracks explicit nonnegative rates from pricing.override_file.
-// Keep this provenance with the parsed card so billing never rereads the file.
-type tokenPriceOverrides struct {
-	input, output, cacheRead bool
-}
-
 // LiteLLMModelPricing LiteLLM价格数据结构
 // 只保留我们需要的字段，使用指针来处理可能缺失的值
 type LiteLLMModelPricing struct {
-	CacheCreationInputTokenCostExplicit bool `json:"-"`
-	priceOverrides                      tokenPriceOverrides
+	CacheCreationInputTokenCostExplicit bool    `json:"-"`
 	InputCostPerToken                   float64 `json:"input_cost_per_token"`
 	InputCostPerTokenPriority           float64 `json:"input_cost_per_token_priority"`
 	OutputCostPerToken                  float64 `json:"output_cost_per_token"`
@@ -367,10 +343,7 @@ func (s *PricingService) Initialize() error {
 	// 启动定时更新
 	s.startUpdateScheduler()
 
-	s.mu.RLock()
-	modelCount := len(s.pricingData)
-	s.mu.RUnlock()
-	logger.LegacyPrintf("service.pricing", "[Pricing] Service initialized with %d models", modelCount)
+	logger.LegacyPrintf("service.pricing", "[Pricing] Service initialized with %d models", len(s.pricingData))
 	return nil
 }
 
@@ -443,10 +416,25 @@ func (s *PricingService) checkAndUpdatePricing() error {
 		return s.downloadPricingData()
 	}
 
-	// 如果配置了哈希URL，通过远程哈希检查是否有更新。本地文件已加载，服务已可用，
-	// 校验放到后台做：远端慢或不通时不挡启动与监听（fetchRemoteHash 请求挂住时会一直等到客户端超时）。
+	// 如果配置了哈希URL，通过远程哈希检查是否有更新
 	if s.cfg.Pricing.HashURL != "" {
-		go s.checkRemoteHashOnStartup()
+		remoteHash, err := s.fetchRemoteHash()
+		if err != nil {
+			logger.LegacyPrintf("service.pricing", "[Pricing] Failed to fetch remote hash on startup: %v", err)
+			return nil // 已加载本地文件，哈希获取失败不影响启动
+		}
+
+		s.mu.RLock()
+		localHash := s.localHash
+		s.mu.RUnlock()
+
+		if localHash == "" || remoteHash != localHash {
+			logger.LegacyPrintf("service.pricing", "[Pricing] Remote hash differs on startup (local=%s remote=%s), downloading...",
+				localHash[:min(8, len(localHash))], remoteHash[:min(8, len(remoteHash))])
+			if err := s.downloadPricingData(); err != nil {
+				logger.LegacyPrintf("service.pricing", "[Pricing] Download failed, using existing file: %v", err)
+			}
+		}
 		return nil
 	}
 
@@ -467,27 +455,6 @@ func (s *PricingService) checkAndUpdatePricing() error {
 	}
 
 	return nil
-}
-
-// checkRemoteHashOnStartup 启动后在后台比对远程哈希，不同则下载；失败只记日志，沿用已加载的本地文件。
-func (s *PricingService) checkRemoteHashOnStartup() {
-	remoteHash, err := s.fetchRemoteHash()
-	if err != nil {
-		logger.LegacyPrintf("service.pricing", "[Pricing] Failed to fetch remote hash on startup: %v", err)
-		return
-	}
-
-	s.mu.RLock()
-	localHash := s.localHash
-	s.mu.RUnlock()
-
-	if localHash == "" || remoteHash != localHash {
-		logger.LegacyPrintf("service.pricing", "[Pricing] Remote hash differs on startup (local=%s remote=%s), downloading...",
-			localHash[:min(8, len(localHash))], remoteHash[:min(8, len(remoteHash))])
-		if err := s.downloadPricingData(); err != nil {
-			logger.LegacyPrintf("service.pricing", "[Pricing] Download failed, using existing file: %v", err)
-		}
-	}
 }
 
 // syncWithRemote 与远程同步（基于哈希校验）
@@ -719,7 +686,7 @@ func (s *PricingService) parsePricingData(body []byte) (map[string]*LiteLLMModel
 	if err := json.Unmarshal(body, &rawData); err != nil {
 		return nil, fmt.Errorf("parse raw JSON: %w", err)
 	}
-	rawData, priceOverrides := s.applyPricingOverrides(rawData)
+	rawData = s.applyPricingOverrides(rawData)
 
 	result := make(map[string]*LiteLLMModelPricing)
 	skipped := 0
@@ -744,7 +711,6 @@ func (s *PricingService) parsePricingData(body []byte) (map[string]*LiteLLMModel
 		}
 
 		pricing := &LiteLLMModelPricing{
-			priceOverrides:        priceOverrides[modelName],
 			LiteLLMProvider:       entry.LiteLLMProvider,
 			Mode:                  entry.Mode,
 			SupportsPromptCaching: entry.SupportsPromptCaching,
@@ -985,12 +951,11 @@ func warnOrphanCacheTierFields(entries []string) {
 // 文件的解析都经过 parsePricingData，因此 override 是最高优先级的数据源。这里只修补
 // 已存在的条目：目录/回退里都没有的模型由 mergeOverrideOnlyModels 在两层数据合并后
 // 统一并入——若在此处抢先建条目，纯 override 条目会挡住回退文件中同名完整条目的合并。
-func (s *PricingService) applyPricingOverrides(rawData map[string]json.RawMessage) (map[string]json.RawMessage, map[string]tokenPriceOverrides) {
+func (s *PricingService) applyPricingOverrides(rawData map[string]json.RawMessage) map[string]json.RawMessage {
 	overrides := s.loadPricingOverrideEntries()
 	if len(overrides) == 0 {
-		return rawData, nil
+		return rawData
 	}
-	priceOverrides := make(map[string]tokenPriceOverrides, len(overrides))
 	for name, patch := range overrides {
 		base, ok := rawData[name]
 		if !ok {
@@ -1002,25 +967,8 @@ func (s *PricingService) applyPricingOverrides(rawData map[string]json.RawMessag
 			continue
 		}
 		rawData[name] = merged
-		priceOverrides[name] = tokenPriceOverridesFromPatch(patch)
 	}
-	return rawData, priceOverrides
-}
-
-func tokenPriceOverridesFromPatch(patch json.RawMessage) tokenPriceOverrides {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(patch, &fields) != nil {
-		return tokenPriceOverrides{}
-	}
-	explicitRate := func(field string) bool {
-		var rate *float64
-		return json.Unmarshal(fields[field], &rate) == nil && rate != nil && *rate >= 0
-	}
-	return tokenPriceOverrides{
-		input:     explicitRate("input_cost_per_token"),
-		output:    explicitRate("output_cost_per_token"),
-		cacheRead: explicitRate("cache_read_input_token_cost"),
-	}
+	return rawData
 }
 
 // loadPricingOverrideEntries 读取 override 文件的原始条目。未配置返回 nil；
@@ -1472,7 +1420,7 @@ func isAntigravityThinkingTierAlias(model string) bool {
 // the published token rate, so this keeps -high/-low/-medium and -tiered
 // requests on the corresponding base model's price card.
 func normalizeGeminiThinkingTierAlias(model string) string {
-	for _, baseModel := range []string{"gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-argon", "gemini-4-carbon"} {
+	for _, baseModel := range []string{"gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-argon"} {
 		for _, tier := range []string{"-high", "-low", "-medium", "-tiered"} {
 			if model == baseModel+tier {
 				return baseModel
@@ -1678,15 +1626,6 @@ func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
 			return pricing
 		}
 		return openAIGPT61TerraFallbackPricing
-	}
-	if base := openai.GPT62ModelID(model); base != "" {
-		if pricing, ok := s.pricingData[base]; ok {
-			return pricing
-		}
-		if base == "gpt-6.2-sol" {
-			return openAIGPT61SolFallbackPricing // Same published token rates.
-		}
-		return openAIGPT62AstraFallbackPricing
 	}
 	if openai.IsGPT61SolModelSpelling(model) {
 		if pricing, ok := s.pricingData["gpt-6.1-sol"]; ok {

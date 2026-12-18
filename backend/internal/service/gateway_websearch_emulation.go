@@ -100,10 +100,11 @@ func isOnlyWebSearchToolInBody(body []byte) bool {
 	if !tools.IsArray() {
 		return false
 	}
-	if !tools.Get("0").Exists() || tools.Get("1").Exists() {
+	arr := tools.Array()
+	if len(arr) != 1 {
 		return false
 	}
-	return isWebSearchToolJSON(tools.Get("0"))
+	return isWebSearchToolJSON(arr[0])
 }
 
 func isWebSearchToolJSON(tool gjson.Result) bool {
@@ -124,14 +125,12 @@ func extractSearchQueryFromBody(body []byte) string {
 	if !messages.IsArray() {
 		return ""
 	}
-	var lastMsg gjson.Result
-	found := false
-	messages.ForEach(func(_, msg gjson.Result) bool {
-		lastMsg = msg
-		found = true
-		return true
-	})
-	if !found || lastMsg.Get("role").String() != "user" {
+	arr := messages.Array()
+	if len(arr) == 0 {
+		return ""
+	}
+	lastMsg := arr[len(arr)-1]
+	if lastMsg.Get("role").String() != "user" {
 		return ""
 	}
 	return extractWebSearchTextFromContent(lastMsg.Get("content"))
@@ -142,17 +141,13 @@ func extractWebSearchTextFromContent(content gjson.Result) string {
 		return content.String()
 	}
 	if content.IsArray() {
-		var result string
-		content.ForEach(func(_, block gjson.Result) bool {
+		for _, block := range content.Array() {
 			if block.Get("type").String() == "text" {
 				if text := block.Get("text").String(); text != "" {
-					result = text
-					return false
+					return text
 				}
 			}
-			return true
-		})
-		return result
+		}
 	}
 	return ""
 }

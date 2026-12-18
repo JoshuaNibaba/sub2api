@@ -128,15 +128,17 @@ func buildToolNameRewriteFromBody(body []byte) *ToolNameRewrite {
 	}
 
 	mimicableNames := make([]string, 0)
-	tools.ForEach(func(_, t gjson.Result) bool {
+	toolsArr := tools.Array()
+	for _, t := range toolsArr {
 		if !shouldMimicToolName(t.Get("type").String()) {
-			return true
+			continue
 		}
-		if name := t.Get("name").String(); name != "" {
-			mimicableNames = append(mimicableNames, name)
+		name := t.Get("name").String()
+		if name == "" {
+			continue
 		}
-		return true
-	})
+		mimicableNames = append(mimicableNames, name)
+	}
 
 	dynamic := buildDynamicToolMap(mimicableNames)
 
@@ -267,22 +269,22 @@ func applyToolsLastCacheBreakpoint(body []byte) []byte {
 	if !tools.IsArray() {
 		return body
 	}
-	idx := 0
+	arr := tools.Array()
+	if len(arr) == 0 {
+		return body
+	}
 	lastIdx := -1
-	lastTool := gjson.Result{}
-	tools.ForEach(func(_, tool gjson.Result) bool {
-		if !isDeferredLoadingTool(tool) {
-			lastIdx = idx
-			lastTool = tool
+	for idx, tool := range arr {
+		if isDeferredLoadingTool(tool) {
+			continue
 		}
-		idx++
-		return true
-	})
+		lastIdx = idx
+	}
 	if lastIdx == -1 {
 		return body
 	}
 
-	existingCC := lastTool.Get("cache_control")
+	existingCC := arr[lastIdx].Get("cache_control")
 
 	if existingCC.Exists() && existingCC.Get("ttl").String() != "" {
 		return body
@@ -314,16 +316,14 @@ func stripDeferredToolCacheControl(body []byte) []byte {
 	if !tools.IsArray() {
 		return body
 	}
-	idx := 0
-	tools.ForEach(func(_, tool gjson.Result) bool {
-		if isDeferredLoadingTool(tool) && tool.Get("cache_control").Exists() {
-			if next, err := sjson.DeleteBytes(body, fmt.Sprintf("tools.%d.cache_control", idx)); err == nil {
-				body = next
-			}
+	for idx, tool := range tools.Array() {
+		if !isDeferredLoadingTool(tool) || !tool.Get("cache_control").Exists() {
+			continue
 		}
-		idx++
-		return true
-	})
+		if next, err := sjson.DeleteBytes(body, fmt.Sprintf("tools.%d.cache_control", idx)); err == nil {
+			body = next
+		}
+	}
 	return body
 }
 
@@ -351,14 +351,10 @@ func restoreToolNamesInBytes(data []byte, rw *ToolNameRewrite) []byte {
 
 // replaceAllBytes 是 bytes.ReplaceAll 的便捷封装，避免每个调用点各自做 []byte 转换。
 func replaceAllBytes(data []byte, from, to string) []byte {
-	if len(data) == 0 || from == to {
+	if len(data) == 0 || from == to || !strings.Contains(string(data), from) {
 		return data
 	}
-	fromBytes := []byte(from)
-	if !bytes.Contains(data, fromBytes) {
-		return data
-	}
-	return bytes.ReplaceAll(data, fromBytes, []byte(to))
+	return []byte(strings.ReplaceAll(string(data), from, to))
 }
 
 // toolNameRewriteFromContext 从 gin.Context 取出请求阶段保存的工具名映射。
@@ -387,31 +383,4 @@ func reverseToolNamesIfPresent(c interface {
 		return chunk
 	}
 	return restoreToolNamesInBytes(chunk, rw)
-}
-
-// reverseToolNamesIfPresentString is the string-typed variant for streaming
-// writers. The common case (no tool names in the chunk) returns the original
-// string without any []byte/string copy.
-func reverseToolNamesIfPresentString(c interface {
-	Get(string) (any, bool)
-}, chunk string) string {
-	rw := toolNameRewriteFromContext(c)
-	if rw == nil && len(staticToolNameRewrites) == 0 {
-		return chunk
-	}
-	if rw != nil {
-		for _, pair := range rw.ReverseOrdered {
-			fake, real := pair[0], pair[1]
-			if fake == "" || fake == real || !strings.Contains(chunk, fake) {
-				continue
-			}
-			chunk = strings.ReplaceAll(chunk, fake, real)
-		}
-	}
-	for prefix, replacement := range staticToolNameRewrites {
-		if strings.Contains(chunk, replacement) {
-			chunk = strings.ReplaceAll(chunk, replacement, prefix)
-		}
-	}
-	return chunk
 }

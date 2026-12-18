@@ -569,7 +569,10 @@ func BuildVertexBatchPredictionJobsEndpoint(baseURL, projectID, location string)
 	if strings.TrimSpace(baseURL) != "" {
 		return strings.TrimRight(strings.TrimSpace(baseURL), "/") + "/v1/projects/" + url.PathEscape(projectID) + "/locations/" + url.PathEscape(location) + "/batchPredictionJobs", nil
 	}
-	host := vertexAPIHost(location)
+	host := fmt.Sprintf("%s-aiplatform.googleapis.com", location)
+	if location == "global" {
+		host = "aiplatform.googleapis.com"
+	}
 	return fmt.Sprintf("https://%s/v1/projects/%s/locations/%s/batchPredictionJobs", host, url.PathEscape(projectID), url.PathEscape(location)), nil
 }
 

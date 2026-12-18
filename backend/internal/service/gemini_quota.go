@@ -416,11 +416,11 @@ func geminiAggregateUsage(stats []usagestats.ModelStat) GeminiUsageTotals {
 		case geminiModelFlash:
 			totals.FlashRequests += stat.Requests
 			totals.FlashTokens += stat.TotalTokens
-			totals.FlashCost += stat.AccountCost
+			totals.FlashCost += stat.ActualCost
 		default:
 			totals.ProRequests += stat.Requests
 			totals.ProTokens += stat.TotalTokens
-			totals.ProCost += stat.AccountCost
+			totals.ProCost += stat.ActualCost
 		}
 	}
 	return totals

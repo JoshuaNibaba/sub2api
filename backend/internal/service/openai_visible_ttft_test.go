@@ -98,9 +98,7 @@ func TestOpenAINativeMetadataAndKeepaliveDoNotDisarmFirstOutputTimeout(t *testin
 	var failoverErr *UpstreamFailoverError
 	require.ErrorAs(t, err, &failoverErr)
 	require.True(t, failoverErr.SafeToFailoverAfterWrite)
-	// Only the upstream keepalive event reaches the client; it is not output.
-	require.Equal(t, "data: {\"type\":\"keepalive\"}\n\n", recorder.Body.String())
-	require.Equal(t, -1, OpenAICompactKeepaliveAdjustedWrittenSize(c))
+	require.Empty(t, recorder.Body.String())
 	select {
 	case <-writerDone:
 	case <-time.After(time.Second):

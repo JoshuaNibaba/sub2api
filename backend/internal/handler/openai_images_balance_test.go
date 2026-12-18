@@ -26,10 +26,7 @@ func TestOpenAIImagesBalanceExhaustionPreservesMachineReadableCause(t *testing.T
 			ClientMessage:    service.OpenAIImagesInsufficientBalanceMessage,
 			ResponseHeaders:  http.Header{"Retry-After": []string{"23"}, "X-Request-Id": []string{"req-images-balance"}},
 		}, streamStarted)
-		// A Retry-After on a non-rate-limit upstream failure (502 mapped to 402
-		// here) is intentionally not forwarded: only explicit upstream 429 rate
-		// limits carry a usable cooldown (#8560, #8938).
-		require.Empty(t, recorder.Header().Get("Retry-After"))
+		require.Equal(t, "23", recorder.Header().Get("Retry-After"))
 
 		if streamStarted {
 			require.Contains(t, recorder.Body.String(), `"code":"insufficient_balance"`)

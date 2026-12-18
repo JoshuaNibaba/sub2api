@@ -23,7 +23,7 @@ application:
   image_id: sha256:e2588ac2a447021c62424951ebe53a637b8938891b04d8ef045401808ba0a52b
   upstream_commit: 530c5e3a4f9c73ca2b0881191d0ef8e0d82c5484
   deployed_at: "2026-11-11T05:52:07.515685548Z"
-  build_directory: /Users/nbb/projects/sub2api
+  build_directory: /home/orca/projects/sub2api
   backup_directory: /opt/sub2api/backups/pre-upstream-main-20261111T051716Z
 
 nginx:

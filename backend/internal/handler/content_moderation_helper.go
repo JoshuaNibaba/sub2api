@@ -38,14 +38,14 @@ func clientRequestedUsageFields(c *gin.Context, mapping service.ChannelMappingRe
 	return mapping.ToUsageFields(clientRequestedModel(c, fallbackModel), upstreamModel)
 }
 
-func runContentModerationWithInput(ctx context.Context, reqLog *zap.Logger, svc *service.ContentModerationService, input service.ContentModerationCheckInput) *service.ContentModerationDecision {
-	if svc == nil || ctx == nil {
+func runContentModeration(c *gin.Context, reqLog *zap.Logger, svc *service.ContentModerationService, apiKey *service.APIKey, subject middleware2.AuthSubject, protocol string, model string, body []byte) *service.ContentModerationDecision {
+	if svc == nil || c == nil || c.Request == nil {
 		return nil
 	}
+	input := buildContentModerationInput(c, apiKey, subject, protocol, model, body)
 	if reqLog != nil {
-		reqLog.Debug("content_moderation.gateway_check_start",
+		reqLog.Info("content_moderation.gateway_check_start",
 			zap.String("request_id", input.RequestID),
-			zap.Int64("account_id", input.AccountID),
 			zap.Int64("user_id", input.UserID),
 			zap.Int64("api_key_id", input.APIKeyID),
 			zap.String("api_key_name", input.APIKeyName),
@@ -55,10 +55,10 @@ func runContentModerationWithInput(ctx context.Context, reqLog *zap.Logger, svc 
 			zap.String("provider", input.Provider),
 			zap.String("protocol", input.Protocol),
 			zap.String("model", input.Model),
-			zap.Int("body_bytes", len(input.Body)),
+			zap.Int("body_bytes", len(body)),
 		)
 	}
-	decision, err := svc.Check(ctx, input)
+	decision, err := svc.Check(c.Request.Context(), input)
 	if err != nil {
 		if reqLog != nil {
 			reqLog.Warn("content_moderation.check_failed", zap.Error(err))
@@ -66,13 +66,8 @@ func runContentModerationWithInput(ctx context.Context, reqLog *zap.Logger, svc 
 		return nil
 	}
 	if reqLog != nil && decision != nil {
-		logFn := reqLog.Debug
-		if decision.Blocked || decision.Flagged {
-			logFn = reqLog.Info
-		}
-		logFn("content_moderation.gateway_check_done",
+		reqLog.Info("content_moderation.gateway_check_done",
 			zap.String("request_id", input.RequestID),
-			zap.Int64("account_id", input.AccountID),
 			zap.Bool("allowed", decision.Allowed),
 			zap.Bool("blocked", decision.Blocked),
 			zap.Bool("flagged", decision.Flagged),

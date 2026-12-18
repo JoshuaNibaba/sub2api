@@ -20,7 +20,6 @@ func ResponsesToAnthropic(resp *ResponsesResponse, model string) *AnthropicRespo
 		Type:  "message",
 		Role:  "assistant",
 		Model: model,
-		Usage: anthropicUsageFromResponsesUsage(nil),
 	}
 
 	var blocks []AnthropicContentBlock
@@ -53,24 +52,9 @@ func ResponsesToAnthropic(resp *ResponsesResponse, model string) *AnthropicRespo
 				Type:  "tool_use",
 				ID:    fromResponsesCallID(item.CallID),
 				Name:  item.Name,
-				Input: anthropicToolUseInput(item.Type, item.Name, item.Arguments),
+				Input: sanitizeAnthropicToolUseInput(item.Name, item.Arguments),
 			})
-		case "custom_tool_call":
-			if !resp.RenderCustomToolCalls || (resp.XAIServerSideSearch && IsServerSideSearchCall(item.Type, item.CallID)) {
-				continue
-			}
-			blocks = append(blocks, AnthropicContentBlock{
-				Type:  "tool_use",
-				ID:    fromResponsesCallID(item.CallID),
-				Name:  item.Name,
-				Input: anthropicToolUseInput(item.Type, item.Name, item.Input),
-			})
-		case "tool_search_call":
-			blocks = append(blocks, toolSearchCallToolUse(item))
 		case "web_search_call":
-			if item.Status != "completed" {
-				continue
-			}
 			toolUseID := "srvtoolu_" + item.ID
 			query := ""
 			if item.Action != nil {
@@ -83,10 +67,11 @@ func ResponsesToAnthropic(resp *ResponsesResponse, model string) *AnthropicRespo
 				Name:  "web_search",
 				Input: inputJSON,
 			})
+			emptyResults, _ := json.Marshal([]struct{}{})
 			blocks = append(blocks, AnthropicContentBlock{
 				Type:      "web_search_tool_result",
 				ToolUseID: toolUseID,
-				Content:   webSearchCallResults(&item),
+				Content:   emptyResults,
 			})
 		}
 	}
@@ -107,7 +92,7 @@ func ResponsesToAnthropic(resp *ResponsesResponse, model string) *AnthropicRespo
 
 func anthropicUsageFromResponsesUsage(usage *ResponsesUsage) AnthropicUsage {
 	if usage == nil {
-		return AnthropicUsage{CacheCreationInputTokensPresent: true, CacheReadInputTokensPresent: true}
+		return AnthropicUsage{}
 	}
 
 	cachedTokens := 0
@@ -121,12 +106,10 @@ func anthropicUsageFromResponsesUsage(usage *ResponsesUsage) AnthropicUsage {
 	}
 
 	return AnthropicUsage{
-		InputTokens:                     inputTokens,
-		OutputTokens:                    usage.OutputTokens,
-		CacheReadInputTokens:            cachedTokens,
-		CacheCreationInputTokens:        usage.CacheCreationInputTokens,
-		CacheCreationInputTokensPresent: true,
-		CacheReadInputTokensPresent:     true,
+		InputTokens:              inputTokens,
+		OutputTokens:             usage.OutputTokens,
+		CacheReadInputTokens:     cachedTokens,
+		CacheCreationInputTokens: usage.CacheCreationInputTokens,
 	}
 }
 
@@ -154,26 +137,6 @@ func containsAnthropicToolUseBlock(blocks []AnthropicContentBlock) bool {
 		}
 	}
 	return false
-}
-
-// anthropicToolUseInput returns the input of a non-streaming tool_use block,
-// which must be a JSON object. An object is kept as it is. A function_call whose
-// arguments are not an object (truncated by max_output_tokens, or empty) gets {};
-// a custom_tool_call's free-form input is wrapped in the same {"input": ...}
-// shape that downgrades a custom tool to a function tool, so that
-// extractCustomToolCallInput gives the text back; an empty custom input is {} as
-// it is in the streamed tool_use.
-func anthropicToolUseInput(itemType, name, raw string) json.RawMessage {
-	if trimmed := strings.TrimSpace(raw); strings.HasPrefix(trimmed, "{") && json.Valid([]byte(trimmed)) {
-		return sanitizeAnthropicToolUseInput(name, raw)
-	}
-	if itemType == "custom_tool_call" && raw != "" {
-		wrapped, err := json.Marshal(map[string]string{"input": raw})
-		if err == nil {
-			return wrapped
-		}
-	}
-	return json.RawMessage("{}")
 }
 
 func sanitizeAnthropicToolUseInput(name string, raw string) json.RawMessage {
@@ -226,11 +189,6 @@ type ResponsesEventToAnthropicState struct {
 	// emitted as signature_delta before the thinking block is closed.
 	PendingThinkingSignature string
 	HasToolCall              bool
-
-	// XAIServerSideSearch is set by callers whose upstream is xAI. A
-	// custom_tool_call that IsServerSideSearchCall then never becomes a tool_use
-	// block, because xAI runs it itself.
-	XAIServerSideSearch bool
 
 	// OutputIndexToBlockIdx maps Responses output_index → Anthropic content block index.
 	OutputIndexToBlockIdx map[int]int
@@ -324,12 +282,10 @@ func FinalizeResponsesAnthropicStream(state *ResponsesEventToAnthropicState) []A
 				StopReason: stopReason,
 			},
 			Usage: &AnthropicUsage{
-				InputTokens:                     state.InputTokens,
-				OutputTokens:                    state.OutputTokens,
-				CacheReadInputTokens:            state.CacheReadInputTokens,
-				CacheCreationInputTokens:        state.CacheCreationInputTokens,
-				CacheCreationInputTokensPresent: true,
-				CacheReadInputTokensPresent:     true,
+				InputTokens:              state.InputTokens,
+				OutputTokens:             state.OutputTokens,
+				CacheReadInputTokens:     state.CacheReadInputTokens,
+				CacheCreationInputTokens: state.CacheCreationInputTokens,
 			},
 		},
 		AnthropicStreamEvent{Type: "message_stop"},
@@ -377,10 +333,8 @@ func resToAnthHandleCreated(evt *ResponsesStreamEvent, state *ResponsesEventToAn
 			Model:      state.Model,
 			StopReason: nil,
 			Usage: AnthropicUsage{
-				InputTokens:                     0,
-				OutputTokens:                    0,
-				CacheCreationInputTokensPresent: true,
-				CacheReadInputTokensPresent:     true,
+				InputTokens:  0,
+				OutputTokens: 0,
 			},
 		},
 	}}
@@ -395,9 +349,6 @@ func resToAnthHandleOutputItemAdded(evt *ResponsesStreamEvent, state *ResponsesE
 	// function_call 与 custom_tool_call（custom/freeform 工具，如新版 apply_patch）
 	// 同样映射为 Anthropic 的 tool_use 块。
 	case "function_call", "custom_tool_call":
-		if state.XAIServerSideSearch && IsServerSideSearchCall(evt.Item.Type, evt.Item.CallID) {
-			return nil
-		}
 		var events []AnthropicStreamEvent
 		events = append(events, closeCurrentBlock(state)...)
 
@@ -672,10 +623,6 @@ func resToAnthHandleOutputItemDone(evt *ResponsesStreamEvent, state *ResponsesEv
 	if evt.Item.Type == "web_search_call" && evt.Item.Status == "completed" {
 		return resToAnthHandleWebSearchDone(evt, state)
 	}
-	// The native tool_search_call carries its arguments only on done.
-	if evt.Item.Type == "tool_search_call" {
-		return resToAnthHandleToolSearchDone(evt, state)
-	}
 
 	// Capture encrypted_content on reasoning item done (often only present here).
 	if evt.Item.Type == "reasoning" {
@@ -723,6 +670,9 @@ func resToAnthHandleWebSearchDone(evt *ResponsesStreamEvent, state *ResponsesEve
 	state.ContentBlockIndex++
 
 	// Emit web_search_tool_result block (start + stop).
+	// Content is empty because OpenAI does not expose individual search results;
+	// the model consumes them internally and produces text output.
+	emptyResults, _ := json.Marshal([]struct{}{})
 	idx2 := state.ContentBlockIndex
 	events = append(events, AnthropicStreamEvent{
 		Type:  "content_block_start",
@@ -730,7 +680,7 @@ func resToAnthHandleWebSearchDone(evt *ResponsesStreamEvent, state *ResponsesEve
 		ContentBlock: &AnthropicContentBlock{
 			Type:      "web_search_tool_result",
 			ToolUseID: toolUseID,
-			Content:   webSearchCallResults(evt.Item),
+			Content:   emptyResults,
 		},
 	})
 	events = append(events, AnthropicStreamEvent{
@@ -818,12 +768,10 @@ func resToAnthHandleCompleted(evt *ResponsesStreamEvent, state *ResponsesEventTo
 				StopReason: stopReason,
 			},
 			Usage: &AnthropicUsage{
-				InputTokens:                     state.InputTokens,
-				OutputTokens:                    state.OutputTokens,
-				CacheReadInputTokens:            state.CacheReadInputTokens,
-				CacheCreationInputTokens:        state.CacheCreationInputTokens,
-				CacheCreationInputTokensPresent: true,
-				CacheReadInputTokensPresent:     true,
+				InputTokens:              state.InputTokens,
+				OutputTokens:             state.OutputTokens,
+				CacheReadInputTokens:     state.CacheReadInputTokens,
+				CacheCreationInputTokens: state.CacheCreationInputTokens,
 			},
 		},
 		AnthropicStreamEvent{Type: "message_stop"},

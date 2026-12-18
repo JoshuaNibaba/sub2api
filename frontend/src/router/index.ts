@@ -370,7 +370,7 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: false,
       requiresAdmin: false,
       title: 'Payment Result',
-      titleKey: 'payment.result.title',
+      titleKey: 'payment.result.success',
       requiresPayment: false
     }
   },

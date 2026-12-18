@@ -72,13 +72,6 @@ func deleteOpenAIHeaderEqualFold(headers http.Header, name string) {
 }
 
 func setOpenAICodexRoutingHintFromBody(headers http.Header, account *Account, body []byte) {
-	if headers == nil {
-		return
-	}
-	if account == nil || !account.IsOpenAIOAuthLike() {
-		deleteOpenAIHeaderEqualFold(headers, openAICodexRoutingHintHeader)
-		return
-	}
 	fields := gjson.GetManyBytes(body, "model", "service_tier")
 	setOpenAICodexRoutingHint(headers, account, fields[0].String(), fields[1].String())
 }
@@ -122,12 +115,6 @@ func logOpenAIRoutingDiagnosticsFromBody(
 	body []byte,
 	wsAffinityDecision string,
 ) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if !logger.FromContext(ctx).Core().Enabled(zap.DebugLevel) {
-		return
-	}
 	fields := gjson.GetManyBytes(body, "model", "service_tier")
 	logOpenAIRoutingDiagnostics(
 		ctx,

@@ -13,8 +13,6 @@ type LegacyEngine interface {
 
 type PromptEngine interface {
 	EffectiveMode() Mode
-	// Enqueue borrows req read-only for this call; implementations must copy
-	// any request memory retained after returning.
 	Enqueue(ctx context.Context, req Request) error
 	Evaluate(ctx context.Context, req Request) (*PromptDecision, error)
 }
@@ -40,7 +38,7 @@ func (c *Coordinator) Check(ctx context.Context, req Request) Decision {
 	case ModeAsync:
 		// Enqueue is deliberately best-effort. The implementation owns a bounded
 		// context and copies request memory before it can outlive the Handler.
-		_ = c.prompt.Enqueue(ctx, req)
+		_ = c.prompt.Enqueue(ctx, req.Clone())
 		legacy, _ := c.checkLegacy(ctx, req)
 		return prioritize(legacy, nil)
 	case ModeBlocking:
@@ -87,7 +85,7 @@ func (c *Coordinator) checkBlocking(ctx context.Context, req Request) Decision {
 }
 
 func (c *Coordinator) checkLegacy(ctx context.Context, req Request) (*LegacyDecision, error) {
-	if c.legacy == nil || req.SkipLegacy {
+	if c.legacy == nil {
 		return nil, nil
 	}
 	return c.legacy.Check(ctx, req)

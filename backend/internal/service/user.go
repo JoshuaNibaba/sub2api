@@ -3,11 +3,8 @@ package service
 import (
 	"time"
 
-	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"golang.org/x/crypto/bcrypt"
 )
-
-type Permission = domain.Permission
 
 type User struct {
 	ID             int64

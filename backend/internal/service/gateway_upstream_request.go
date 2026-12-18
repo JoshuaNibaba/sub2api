@@ -50,7 +50,7 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 	if err := checkAnthropicMessagesCredential(account); err != nil {
 		return nil, nil, err
 	}
-	if err := s.enforceOllamaCloudRequestPricingPreflight(ctx, c, account, body, modelID); err != nil {
+	if _, err := guardedAccountProxyURL(account); err != nil {
 		return nil, nil, err
 	}
 	body = stripDeferredToolCacheControl(body)
@@ -59,24 +59,17 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 		return req, body, err
 	}
 
-	// 确定目标URL。Anthropic 上游 base 协议化（仅 APIKey 账号有自定义 base 语义）：
-	// CN/多协议账号（api_protocol=anthropic/adaptive）用 GetAnthropicProtocolBaseURL
-	// 拼 {base}/v1/messages，不带 ?beta=true（第三方端点不接受该参数，与 OpenAI 族
-	// nativeAnthropicTargetURL 对齐）；classic anthropic 账号保持
-	// GetBaseURL()+"/v1/messages?beta=true" 现状。认证 / max_tokens clamp 与本次
-	// 实际选用的 base 同源（getAnthropicGatewayBaseURL）。
+	// 确定目标URL
 	targetURL := claudeAPIURL
 	baseURL := ""
 	if account.Type == AccountTypeAPIKey {
 		baseURL = getAnthropicGatewayBaseURL(account)
-		protocolTargetURL, err := s.anthropicUpstreamTargetURL(account, "/v1/messages")
-		if err != nil {
-			return nil, nil, err
-		}
-		if protocolTargetURL != "" {
-			targetURL = protocolTargetURL
-		} else if account.Platform != PlatformAnthropic {
-			return nil, nil, fmt.Errorf("account %d (%s) has no anthropic base url and cannot default to api.anthropic.com", account.ID, account.Platform)
+		if baseURL != "" {
+			validatedURL, err := s.validateUpstreamBaseURL(baseURL)
+			if err != nil {
+				return nil, nil, err
+			}
+			targetURL = buildAnthropicMessagesURL(validatedURL)
 		}
 	} else if account.IsCustomBaseURLEnabled() {
 		customURL := account.GetCustomBaseURL()
@@ -95,17 +88,32 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 		clientHeaders = c.Request.Header
 	}
 
+	xiuStoreRequestClass(c, body, modelID)
+	xiuObserveThinkingClient(ctx, c, body)
+	xiuSticky := xiuSelectedSticky(body, clientHeaders)
+	// Retries/failover may reuse gin.Context. Never inherit a previous account's
+	// capture eligibility when the current request does not enter either path.
+	if c != nil {
+		c.Set(xiuFirstPartyCtxKey, (*xiuFirstPartyTurn)(nil))
+	}
+
 	// OAuth账号：应用统一指纹和metadata重写（受设置开关控制）
 	var fingerprint *Fingerprint
 	enableFP, enableMPT := true, false
 	if s.settingService != nil {
 		enableFP, enableMPT, _ = s.settingService.GetGatewayForwardingSettings(ctx)
 	}
+	if xiuFeatureEnabled(account, "xiu_identity_enabled") {
+		enableFP, enableMPT = true, false
+	}
 	if account.IsOAuth() && s.identityService != nil {
 		// 1. 获取或创建指纹（包含随机生成的ClientID）
 		fp, err := s.identityService.GetOrCreateFingerprint(ctx, account.ID, clientHeaders)
 		if err != nil {
 			logger.LegacyPrintf("service.gateway", "Warning: failed to get fingerprint for account %d: %v", account.ID, err)
+			if xiuFeatureEnabled(account, "xiu_identity_enabled") {
+				return nil, nil, fmt.Errorf("stable account identity unavailable: %w", err)
+			}
 			// 失败时降级为透传原始headers
 		} else {
 			if enableFP {
@@ -113,12 +121,12 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 			}
 
 			// 2. 重写metadata.user_id（需要指纹中的ClientID和账号的account_uuid）
-			// 如果启用了会话ID伪装，会在重写后替换 session 部分为固定值
+			// 对齐模式按原始 session 一对一映射；旧模式才使用账号共用遮罩
 			// 当 metadata 透传开启时跳过重写
 			if !enableMPT {
 				accountUUID := account.GetExtraString("account_uuid")
 				if accountUUID != "" && fp.ClientID != "" {
-					if newBody, err := s.identityService.RewriteUserIDWithMasking(ctx, body, account, accountUUID, fp.ClientID, fp.UserAgent); err == nil && len(newBody) > 0 {
+					if newBody, err := s.xiuRewriteRequestUserID(ctx, c, body, account, accountUUID, fp); err == nil && len(newBody) > 0 {
 						body = newBody
 					}
 				}
@@ -129,11 +137,21 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 	// 一致性铁律：同一次请求内只取一次 mimic UA，出站 User-Agent 头与
 	// 请求体 x-anthropic-billing-header 的 cc_version 都源自这一个字符串，
 	// 避免运行期版本缓存翻转瞬间头/体版本自相矛盾（会被判非正版客户端）。
-	mimicUserAgent := claude.DefaultUserAgent()
+	mimicUserAgent := s.xiuMimicUserAgent(account, mimicClaudeCode)
+	if xiuFeatureEnabled(account, "xiu_identity_enabled") {
+		mimicUserAgent = xiuInferenceUserAgent(s.xiuCLIProfileFor(account))
+		body = syncBillingHeaderVersion(body, mimicUserAgent)
+	}
 
 	// Mimicry may override the cached User-Agent later, even without a fingerprint.
 	if billingUA := effectiveBillingUserAgent(mimicUserAgent, tokenType, mimicClaudeCode, fingerprint); billingUA != "" {
 		body = syncBillingHeaderVersion(body, billingUA)
+	}
+
+	body = s.xiuApplySelectedBilling(ctx, c, account, body, xiuSticky, modelID, mimicClaudeCode || xiuFeatureEnabled(account, "xiu_identity_enabled"))
+
+	if xiuFeatureEnabled(account, "xiu_identity_enabled") {
+		body = syncBillingHeaderVersion(body, mimicUserAgent)
 	}
 
 	// === 计算最终 anthropic-beta header（先于 body sanitize 与 CCH 签名）===
@@ -149,8 +167,8 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 	//   5) 透传白名单 / fingerprint / mimic header / 写入 finalBeta
 	policyFilterSet := s.getBetaPolicyFilterSet(ctx, c, account, modelID)
 	effectiveDropSet := mergeDropSets(policyFilterSet)
-	finalBetaHeader, finalBetaShouldSet := s.computeFinalAnthropicBeta(
-		tokenType, mimicClaudeCode, modelID, clientHeaders, body, effectiveDropSet,
+	finalBetaHeader, finalBetaShouldSet := s.computeFinalAnthropicBetaForAccount(
+		c, account, tokenType, mimicClaudeCode, modelID, clientHeaders, body, effectiveDropSet,
 	)
 
 	// 账号覆写了 anthropic-beta 时，覆写值即最终上游值（由下方 ApplyHeaderOverrides 写入）：
@@ -170,6 +188,13 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 	// 为 DeepSeek 系时压到 cap，详见 helper 注释。
 	body = clampOllamaCloudAnthropicMessagesMaxTokens(account, baseURL, body)
 
+	if tokenType == "oauth" && xiuFeatureEnabled(account, "xiu_identity_enabled") {
+		if xiuFeatureEnabled(account, "xiu_wire_order_enabled") {
+			body = xiuOrderInferenceBody(body, xiuMimicCLIVersion(s.xiuCLIProfileFor(account)))
+		}
+		body = xiuSignCCH(body, xiuMimicCLIVersion(s.xiuCLIProfileFor(account)))
+	}
+	xiuObserveThinkingDisplay(c, body)
 	req, err := http.NewRequestWithContext(ctx, "POST", targetURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, nil, err
@@ -221,7 +246,13 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 	// （user-agent/x-stainless-*/x-app/Accept/x-stainless-helper-method/x-client-request-id）
 	if tokenType == "oauth" && mimicClaudeCode {
 		applyClaudeCodeMimicHeaders(req, reqStream, mimicUserAgent)
+		s.xiuApplyIdentityHeaders(c, req, account, body, modelID)
 	}
+
+	if tokenType == "oauth" {
+		s.xiuAlignNativeRequest(c, req, account, body, modelID)
+	}
+	xiuCopyClientContextHeaders(c, req)
 
 	// 写入最终 anthropic-beta header
 	// 注：透传分支白名单可能写入了客户端 anthropic-beta，无条件 Del 一次再按 finalBeta
@@ -242,8 +273,13 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 
 	// 账号级请求头覆写（仅 anthropic/openai api_key 账号启用时生效；OAuth 路径 no-op）。
 	// 放在所有 header 逻辑之后，确保配置值对同名头拥有最终决定权。
-	account.ApplyHeaderOverrides(req.Context(), req.Header)
+	account.ApplyHeaderOverrides(req.Header)
 	filterSonnet55ToolsetBetaHeader(req.Header, body, modelID)
+	if tokenType == "oauth" {
+		s.xiuSnapshotRequest(ctx, account, req, body, fingerprint)
+		s.xiuAuditRequest(c, account, req, body)
+		s.xiuPrepareTelemetry(ctx, c, account, req, body, xiuSticky, modelID)
+	}
 
 	// === DEBUG: 打印上游转发请求（headers + body 摘要），与 CLIENT_ORIGINAL 对比 ===
 	s.debugLogGatewaySnapshot("UPSTREAM_FORWARD", req.Header, body, map[string]string{
@@ -258,17 +294,11 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 	// Always capture a compact fingerprint line for later error diagnostics.
 	// We only print it when needed (or when the explicit debug flag is enabled).
 	if c != nil && tokenType == "oauth" {
-		c.Set(claudeMimicDebugInfoKey, newClaudeMimicDebugLine(req, body, account, tokenType, mimicClaudeCode))
+		c.Set(claudeMimicDebugInfoKey, buildClaudeMimicDebugLine(req, body, account, tokenType, mimicClaudeCode))
 	}
 	if s.debugClaudeMimicEnabled() {
 		logClaudeMimicDebug(req, body, account, tokenType, mimicClaudeCode)
 	}
-
-	// 发送前记录本次实际出站端点与最终映射模型：Do 之后即使 404/500 等失败
-	// 没有 ForwardResult，错误日志也能报告真实上游路径（含错误拼接，如
-	// /v1/v1/messages），而不是按入站路径推导的值。仅记录 URL path，不含
-	// query（?beta=true）/userinfo/凭证。
-	SetOpsUpstreamRequestTarget(c, req, modelID)
 
 	return req, body, nil
 }
@@ -405,9 +435,6 @@ func (s *GatewayService) buildUpstreamRequestAnthropicVertex(
 		"stream":     strconv.FormatBool(reqStream),
 	})
 
-	// 与直连路径一致：发送前记录实际出站端点与最终模型，失败也保留。
-	SetOpsUpstreamRequestTarget(c, req, modelID)
-
 	return req, nil
 }
 
@@ -460,7 +487,7 @@ func (s *GatewayService) getBetaHeader(modelID string, clientBetaHeader string) 
 
 func requestNeedsBetaFeatures(body []byte) bool {
 	tools := gjson.GetBytes(body, "tools")
-	if tools.Exists() && tools.IsArray() && tools.Get("0").Exists() {
+	if tools.Exists() && tools.IsArray() && len(tools.Array()) > 0 {
 		return true
 	}
 	thinkingType := gjson.GetBytes(body, "thinking.type").String()
@@ -489,18 +516,9 @@ func filterSonnet55ToolsetBeta(header string, body []byte, modelID string) strin
 	if !claude.IsSonnet55(modelID) && !claude.IsHaiku55(modelID) {
 		return header
 	}
-	tools := gjson.GetBytes(body, "tools")
-	if tools.IsArray() {
-		matched := false
-		tools.ForEach(func(_, tool gjson.Result) bool {
-			switch tool.Get("type").String() {
-			case "computer_toolset_20260801", "browser_toolset_20260801":
-				matched = true
-				return false
-			}
-			return true
-		})
-		if matched {
+	for _, tool := range gjson.GetBytes(body, "tools").Array() {
+		switch tool.Get("type").String() {
+		case "computer_toolset_20260801", "browser_toolset_20260801":
 			if !containsBetaToken(header, claude.BetaFineGrainedToolStreaming) {
 				return header
 			}
@@ -601,7 +619,9 @@ func mergeAnthropicBetaDropping(required []string, incoming string, drop map[str
 // clientHeaders 是客户端原始 HTTP header（通常为 c.Request.Header）；nil 时按“客户端
 // 未传”处理。body 是已经 metadata 重写 / billing version sync 之后但未 sanitize 上游
 // 不兼容字段之前的版本。
-func (s *GatewayService) computeFinalAnthropicBeta(
+func (s *GatewayService) computeFinalAnthropicBetaForAccount(
+	c *gin.Context,
+	account *Account,
 	tokenType string,
 	mimicClaudeCode bool,
 	modelID string,
@@ -619,21 +639,24 @@ func (s *GatewayService) computeFinalAnthropicBeta(
 		if mimicClaudeCode {
 			// Preserve explicitly requested compatibility tokens so the forwarded
 			// body and headers agree. Unknown betas remain excluded; policy drops
-			// still take precedence. Missing companion tokens are not inferred.
+			// still take precedence. Updates is paired with its optional display.
 			var incomingBetas []string
-			for _, token := range []string{
-				claude.BetaStructuredOutputs,
-				claude.BetaMidConversationToolChanges,
-				claude.BetaInlineTools,
-			} {
+			for _, token := range s.xiuPassthroughBetaTokens(account) {
 				if containsBetaToken(clientBeta, token) {
 					incomingBetas = append(incomingBetas, token)
 				}
 			}
-			return mergeAnthropicBetaDropping(claude.FullClaudeCodeMimicryBetas(), strings.Join(incomingBetas, ","), effectiveDropSet), true
+			incomingBeta := xiuMimicThinkingDisplayBeta(strings.Join(incomingBetas, ","), body)
+			base := xiuThinkingDisplayMimicBase(s.xiuMimicBetaBaseOrDefault(c, account, modelID, body, claude.FullClaudeCodeMimicryBetas()), body)
+			return mergeAnthropicBetaDropping(base, incomingBeta, effectiveDropSet), true
 		}
-		// 真 Claude Code 客户端透传路径
-		return stripBetaTokensWithSet(s.getBetaHeader(modelID, clientBeta), effectiveDropSet), true
+		// Native CC retains its advertised capabilities. Add only companions for
+		// fields actually present; operator drop policy remains authoritative.
+		base := s.getBetaHeader(modelID, clientBeta)
+		if xiuFeatureEnabled(account, "xiu_identity_enabled") && xiuFeatureEnabled(account, "xiu_beta_enabled") {
+			return mergeAnthropicBetaDropping(xiuSelectedCapabilityBetas(nil, body), base, effectiveDropSet), true
+		}
+		return stripBetaTokensWithSet(base, effectiveDropSet), true
 	}
 
 	// API-key accounts
@@ -660,7 +683,8 @@ func (s *GatewayService) computeFinalAnthropicBeta(
 //   - OAuth 透传 + 客户端传了：补齐 BetaTokenCounting（如果未含）
 //
 // 返回语义同 computeFinalAnthropicBeta。
-func (s *GatewayService) computeFinalCountTokensAnthropicBeta(
+func (s *GatewayService) computeFinalCountTokensAnthropicBetaForAccount(
+	account *Account,
 	tokenType string,
 	mimicClaudeCode bool,
 	modelID string,
@@ -680,8 +704,8 @@ func (s *GatewayService) computeFinalCountTokensAnthropicBeta(
 			// 分支上**不**会跳过白名单透传（与 messages mimic 路径不同），所以
 			// incomingBeta = req.Header[anthropic-beta] = 客户端透传过来的 client beta。
 			// 重构后直接从 clientHeaders 拿同一个值，保持行为一致。
-			requiredBetas := append(claude.FullClaudeCodeMimicryBetas(), claude.BetaTokenCounting)
-			return mergeAnthropicBetaDropping(requiredBetas, clientBeta, effectiveDropSet), true
+			requiredBetas := append(xiuThinkingDisplayMimicBase(s.xiuMimicBetaBaseForCountTokens(account, claude.FullClaudeCodeMimicryBetas()), body), claude.BetaTokenCounting)
+			return mergeAnthropicBetaDropping(requiredBetas, xiuMimicThinkingDisplayBeta(clientBeta, body), effectiveDropSet), true
 		}
 		if clientBeta == "" {
 			return claude.CountTokensBetaHeader, true
@@ -1055,39 +1079,4 @@ func (s *GatewayService) validateUpstreamBaseURL(raw string) (string, error) {
 		return "", fmt.Errorf("invalid base_url: %w", err)
 	}
 	return normalized, nil
-}
-
-// anthropicUpstreamTargetURL 组装 Anthropic 上游端点（path 以 "/" 开头，如
-// "/v1/messages"、"/v1/messages/count_tokens"）。CN/多协议账号（
-// GetAnthropicProtocolBaseURL 非空）经 anthropicProtocolEndpointURL 拼接（与 OpenAI 族
-// nativeAnthropicTargetURL 同一规则，ollama / 按模型分流平台版本感知）、不附加
-// ?beta=true（第三方端点不接受该参数）；
-// classic anthropic 账号的 messages 端点经 buildAnthropicMessagesURL 拼接：Cloudflare
-// 账号 REST 端点（api.cloudflare.com/client/v4/accounts/<id>/ai）拒绝 ?beta=true 时
-// 自动省略，其余 classic 端点保持 {base}{path}?beta=true 现状。返回空串表示无自定义
-// base（走官方默认 claudeAPIURL / claudeAPICountTokensURL），由调用方保持默认。
-func (s *GatewayService) anthropicUpstreamTargetURL(account *Account, path string) (string, error) {
-	protocolBase := strings.TrimSpace(account.GetAnthropicProtocolBaseURL())
-	if protocolBase != "" {
-		validatedURL, err := s.validateUpstreamBaseURL(protocolBase)
-		if err != nil {
-			return "", err
-		}
-		return anthropicProtocolEndpointURL(account, validatedURL, path), nil
-	}
-	if account != nil && account.Platform != PlatformAnthropic && strings.TrimSpace(account.GetCredential("base_url")) == "" {
-		return "", fmt.Errorf("account %d (%s) has no anthropic base url and cannot default to api.anthropic.com", account.ID, account.Platform)
-	}
-	baseURL := account.GetBaseURL()
-	if baseURL == "" {
-		return "", nil
-	}
-	validatedURL, err := s.validateUpstreamBaseURL(baseURL)
-	if err != nil {
-		return "", err
-	}
-	if path == "/v1/messages" {
-		return buildAnthropicMessagesURL(validatedURL), nil
-	}
-	return validatedURL + path + "?beta=true", nil
 }

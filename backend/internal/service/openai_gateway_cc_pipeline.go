@@ -31,22 +31,6 @@ import (
 // （GLM effort 归一化、fast policy、Grok 分支、ClientDisconnect 语义等）仍留在
 // 调用方，属于有意保留的行为差异，不在此强行统一。
 
-// flushBeforeUpstreamRead 在扫描器向上游读取新数据之前调用 flush。
-//
-// bufio.Scanner 只在缓冲里没有完整行时才调用 Read，所以 flush 恰好发生在
-// "要等上游下一批数据"之前：已经到达的行不会被延后写给客户端，而同一次读取里
-// 到达的多行（data 行与事件间空行、一次到达的多个事件）合并成一次 flush，
-// 不再每行一次写系统调用。
-type flushBeforeUpstreamRead struct {
-	r     io.Reader
-	flush func()
-}
-
-func (f *flushBeforeUpstreamRead) Read(p []byte) (int, error) {
-	f.flush()
-	return f.r.Read(p)
-}
-
 // newUpstreamSSEScanner 构造读取上游 SSE 流的行扫描器，按配置放大单行上限。
 func (s *OpenAIGatewayService) newUpstreamSSEScanner(r io.Reader) *bufio.Scanner {
 	scanner := bufio.NewScanner(r)
@@ -172,11 +156,6 @@ func (s *OpenAIGatewayService) failoverOpenAIUpstreamHTTPError(
 func (s *OpenAIGatewayService) openAIChatCompletionsTargetURL(account *Account) (string, error) {
 	baseURL := account.GetOpenAIBaseURL()
 	if baseURL == "" {
-		if account.IsMultiProtocolAPIKey() {
-			// 多协议网关缺 base 时必须显式失败：回落官方域名会把第三方 key
-			// 明文发到 api.openai.com。
-			return "", fmt.Errorf("account %d has no openai base url", account.ID)
-		}
 		baseURL = "https://api.openai.com"
 	}
 	validatedURL, err := s.validateUpstreamBaseURL(baseURL)
@@ -222,13 +201,6 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 	// 字段，上游 400 "The `reasoning_content` in the thinking mode must be
 	// passed back to the API"。在共用出站点补空格占位，真实明文不覆盖。
 	body = ensureDeepSeekChatReasoningPlaceholders(account, body)
-	// AI Studio rejects replayed tool calls without a Gemini thought signature.
-	body = ensureGeminiChatThoughtSignatures(account, body)
-	// Ollama Cloud 请求期定价预检（raw CC 出站）：未定价模型在任何上游 I/O 之前
-	// 显式 400，且 400 已由 helper 写出。非 failover 错误 ⇒ 不换号、不写账号处置。
-	if err := s.enforceOllamaCloudRequestPricingPreflight(ctx, c, account, body); err != nil {
-		return nil, err
-	}
 	upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
 	upstreamReq, err := http.NewRequestWithContext(upstreamCtx, http.MethodPost, targetURL, bytes.NewReader(body))
 	releaseUpstreamCtx()
@@ -270,11 +242,10 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 	// 官方 OpenCode / Command Code 上游收敛为规范客户端 UA：客户端透传的编程库
 	// UA 会命中其前置 Cloudflare bot 拦截（CF 1010/403），并被计入账号 403 strike。
 	applyOpenCodeUpstreamUserAgent(account, targetURL, upstreamReq.Header)
-	applyOpenAIChatSessionIDHeader(c, account, upstreamReq.Header, body)
 
 	// 账号级请求头覆写：放在所有内置默认头（含 Grok CLI 身份头）之后应用，
 	// 使配置值获得除共享传输层强制头之外的最高优先级。
-	account.ApplyHeaderOverrides(upstreamReq.Context(), upstreamReq.Header)
+	account.ApplyHeaderOverrides(upstreamReq.Header)
 	applyOpenCodeSessionHeader(c, account, targetURL, upstreamReq.Header, body)
 
 	proxyURL := ""
@@ -297,8 +268,7 @@ type ccStreamScanState struct {
 	FirstTokenMs *int
 	// SawDone 表示上游发出了 [DONE] 哨兵。
 	SawDone bool
-	// Err 为 scanner 读错误或读间隔超时 errAnthropicNativeStreamIdle（客户端
-	// context 取消不属于此类，会原样带出）。
+	// Err 为 scanner 读错误（客户端 context 取消不属于此类，会原样带出）。
 	// 非 nil 时调用方必须跳过 finalize 并返回 usage-incomplete 错误，避免
 	// 把上游截断伪装成正常收尾。
 	Err error
@@ -307,13 +277,10 @@ type ccStreamScanState struct {
 // scanCCStream 驱动两条 CC 回退路径共享的 SSE 读循环：提取 data 行、在 [DONE]
 // 哨兵处停止、保留最新 usage、记录首 token 时延，并把每个解析成功的 chunk 交给
 // emit 回调做各自的协议转换与写出。读错误按既有约定过滤 context 取消类噪声后
-// 记入 Warn 日志。account 与 upstreamModel 用于在解析成 chunk 之前对原始 SSE 行
-// 做 Ollama Cloud DeepSeek reasoning 归一化（未命中时字节级透传，语义等同不挂）。
+// 记入 Warn 日志。
 func (s *OpenAIGatewayService) scanCCStream(
 	c *gin.Context,
 	resp *http.Response,
-	account *Account,
-	upstreamModel string,
 	logPrefix string,
 	requestID string,
 	startTime time.Time,
@@ -322,22 +289,19 @@ func (s *OpenAIGatewayService) scanCCStream(
 	var st ccStreamScanState
 
 	scanner := s.newUpstreamSSEScanner(resp.Body)
-	// handleLine 处理一行上游 SSE；返回 true 表示读到 [DONE] 哨兵，停止读取。
-	handleLine := func(line string) bool {
-		// Ollama Cloud DeepSeek 出站：在解析成 chunk 之前把 reasoning/thinking 归一化
-		// 成 reasoning_content，让协议转换器看到与官方 DeepSeek 完全一致的形态。
-		line = applyRawChatCompletionsReasoningCompatSSELine(account, upstreamModel, line)
+	for scanner.Scan() {
+		line := scanner.Text()
 		payload, ok := extractOpenAISSEDataLine(line)
 		if !ok {
-			return false
+			continue
 		}
 		payload = strings.TrimSpace(payload)
 		if payload == "" {
-			return false
+			continue
 		}
 		if payload == "[DONE]" {
 			st.SawDone = true
-			return true
+			break
 		}
 		// 观察上游 CC chunk 回显的 model / service_tier（计费以回显为准）。
 		// CC chunk 无 type 字段，按 untyped payload 观察（上游约束：只有终止
@@ -356,61 +320,23 @@ func (s *OpenAIGatewayService) scanCCStream(
 				zap.Error(err),
 				zap.String("request_id", requestID),
 			)
-			return false
+			continue
 		}
 		if st.FirstTokenMs == nil && !isOpenAIChatUsageOnlyStreamChunk(payload) && chatChunkStartsResponsesOutput(&chunk) {
 			ms := int(time.Since(startTime).Milliseconds())
 			st.FirstTokenMs = &ms
 		}
 		emit(&chunk)
-		return false
 	}
 
-	// 读间隔上限：上游返回 200 后挂住 SSE（不发数据也不断连）时结束读取，
-	// 与原生 Responses / Chat 流路径共用 gateway.stream_data_interval_timeout。
-	streamInterval := anthropicNativeStreamInterval(s.cfg)
-	if streamInterval <= 0 {
-		for scanner.Scan() {
-			if handleLine(scanner.Text()) {
-				break
-			}
-		}
-		st.Err = scanner.Err()
-	} else {
-		pump := newAnthropicNativeLinePump(scanner, streamInterval, s.cfg)
-		defer pump.stop()
-		for {
-			line, rerr := pump.next()
-			if rerr != nil {
-				if !errors.Is(rerr, io.EOF) {
-					st.Err = rerr
-				}
-				break
-			}
-			if handleLine(line) {
-				break
-			}
-		}
-	}
-
-	if errors.Is(st.Err, errAnthropicNativeStreamIdle) {
-		// 关闭上游连接，解除泵 goroutine 阻塞的读并归还连接池位。
-		_ = resp.Body.Close()
-		logger.L().Warn(logPrefix+": data interval timeout",
-			zap.String("request_id", requestID),
-			zap.String("model", upstreamModel),
-			zap.Duration("interval", streamInterval),
-		)
-		if s.rateLimitService != nil && c.Request != nil {
-			s.rateLimitService.HandleStreamTimeout(c.Request.Context(), account, upstreamModel)
-		}
-	} else if err := st.Err; err != nil {
+	if err := scanner.Err(); err != nil {
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			logger.L().Warn(logPrefix+": stream read error",
 				zap.Error(err),
 				zap.String("request_id", requestID),
 			)
 		}
+		st.Err = err
 	}
 	return st
 }
@@ -423,14 +349,10 @@ func logCCStreamMissingDoneSentinel(logPrefix, requestID string) {
 }
 
 // readCCUpstreamJSONResponse 读取并解析 CC 非流式 JSON 响应，失败时以调用方
-// 端点格式回写错误；成功时顺带提取 usage。account 与 upstreamModel 用于在解析
-// 成结构体之前对原始响应体做 Ollama Cloud DeepSeek reasoning 归一化（未命中时
-// 字节级透传，语义等同不挂）。
+// 端点格式回写错误；成功时顺带提取 usage。
 func (s *OpenAIGatewayService) readCCUpstreamJSONResponse(
 	c *gin.Context,
 	resp *http.Response,
-	account *Account,
-	upstreamModel string,
 	writeError compatErrorWriter,
 ) (*apicompat.ChatCompletionsResponse, OpenAIUsage, error) {
 	respBody, err := ReadUpstreamResponseBody(resp.Body, s.cfg, c, openAITooLargeError)
@@ -440,11 +362,6 @@ func (s *OpenAIGatewayService) readCCUpstreamJSONResponse(
 		}
 		return nil, OpenAIUsage{}, fmt.Errorf("read upstream body: %w", err)
 	}
-
-	// Ollama Cloud DeepSeek 出站：在解析成结构体之前把 message/delta 里的
-	// reasoning/thinking 归一化成 reasoning_content，让协议转换器看到与官方
-	// DeepSeek 完全一致的形态。
-	respBody = applyRawChatCompletionsReasoningCompatResponse(account, upstreamModel, respBody)
 
 	var ccResp apicompat.ChatCompletionsResponse
 	if err := json.Unmarshal(respBody, &ccResp); err != nil {
@@ -467,7 +384,6 @@ func (s *OpenAIGatewayService) readCCUpstreamJSONResponse(
 // writeOpenAIResponsesFallbackError 以 /v1/responses 回退路径的既有错误格式回写
 // （裸 error 对象；不调用 MarkResponseCommitted，与原内联写法保持一致）。
 func writeOpenAIResponsesFallbackError(c *gin.Context, statusCode int, errType, message string) {
-	MarkResponseCommitted(c)
 	c.JSON(statusCode, gin.H{
 		"error": gin.H{
 			"type":    errType,

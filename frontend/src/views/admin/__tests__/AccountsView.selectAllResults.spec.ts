@@ -36,7 +36,7 @@ vi.mock('@/api/admin', () => ({
       bulkUpdate: vi.fn()
     },
     proxies: {
-      getAllWithCount: getAllProxies
+      getAll: getAllProxies
     },
     groups: {
       getAll: getAllGroups

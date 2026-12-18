@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -19,35 +18,27 @@ func TestOpenAIResponsesSealedFunctionCallRoundTrip(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	const arguments = `{"message":"synthetic-sealed-message"}`
 	for _, marker := range []struct {
-		name             string
-		raw              string
-		encryptedContent string
+		name string
+		raw  string
 	}{
-		{name: "encrypted", raw: `["message"]`, encryptedContent: "synthetic-call-ciphertext"},
+		{name: "encrypted", raw: `["message"]`},
 		{name: "plaintext", raw: `[]`},
 		{name: "null", raw: `null`},
-		{name: "absent", encryptedContent: "synthetic-call-ciphertext"},
+		{name: "absent"},
 	} {
 		for _, shape := range []string{"terminal_output", "item_done", "delta_fallback"} {
-			for _, mode := range []struct {
-				name        string
-				passthrough bool
-				streaming   bool
-			}{
-				{name: "normal"},
-				{name: "passthrough", passthrough: true},
-				{name: "streaming", streaming: true},
-			} {
-				t.Run(marker.name+"/"+shape+"/"+mode.name, func(t *testing.T) {
+			for _, passthrough := range []bool{false, true} {
+				mode := "normal"
+				if passthrough {
+					mode = "passthrough"
+				}
+				t.Run(marker.name+"/"+shape+"/"+mode, func(t *testing.T) {
 					item := map[string]any{
 						"type": "function_call", "call_id": "call_sealed", "name": "send_message",
 						"namespace": "collaboration", "arguments": arguments,
 					}
 					if marker.raw != "" {
 						item["encrypted_function_args"] = json.RawMessage(marker.raw)
-					}
-					if marker.encryptedContent != "" {
-						item["encrypted_content"] = marker.encryptedContent
 					}
 					output := []any{}
 					var frames []string
@@ -84,11 +75,7 @@ func TestOpenAIResponsesSealedFunctionCallRoundTrip(t *testing.T) {
 					}
 					account := &Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
 					svc := newCompactBridgeTestService()
-					if mode.streaming {
-						result, err := svc.handleStreamingResponse(context.Background(), resp, c, account, time.Now(), "test-model", "test-model")
-						require.NoError(t, err)
-						require.Equal(t, 7, result.usage.InputTokens)
-					} else if mode.passthrough {
+					if passthrough {
 						result, err := svc.handleNonStreamingResponsePassthrough(context.Background(), resp, c, account, "test-model", "test-model")
 						require.NoError(t, err)
 						require.Equal(t, 7, result.usage.InputTokens)
@@ -98,15 +85,8 @@ func TestOpenAIResponsesSealedFunctionCallRoundTrip(t *testing.T) {
 						require.Equal(t, 7, result.usage.InputTokens)
 					}
 					require.Equal(t, http.StatusOK, rec.Code)
+					require.Contains(t, rec.Header().Get("Content-Type"), "application/json")
 					body := rec.Body.Bytes()
-					if mode.streaming {
-						require.Contains(t, rec.Header().Get("Content-Type"), "text/event-stream")
-						_, terminal, ok := extractOpenAISSETerminalEvent(string(body))
-						require.True(t, ok)
-						body = []byte(gjson.GetBytes(terminal, "response").Raw)
-					} else {
-						require.Contains(t, rec.Header().Get("Content-Type"), "application/json")
-					}
 					require.Len(t, gjson.GetBytes(body, "output").Array(), 1)
 					call := gjson.GetBytes(body, "output.0")
 					require.Equal(t, "function_call", call.Get("type").String())
@@ -117,11 +97,6 @@ func TestOpenAIResponsesSealedFunctionCallRoundTrip(t *testing.T) {
 						require.False(t, call.Get("encrypted_function_args").Exists())
 					} else {
 						require.Equal(t, marker.raw, call.Get("encrypted_function_args").Raw)
-					}
-					if marker.encryptedContent == "" {
-						require.False(t, call.Get("encrypted_content").Exists())
-					} else {
-						require.Equal(t, marker.encryptedContent, call.Get("encrypted_content").String())
 					}
 					require.Equal(t, "collaboration", call.Get("namespace").String())
 				})
