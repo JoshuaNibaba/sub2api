@@ -82,7 +82,7 @@ func AnthropicToResponsesWithOptions(req *AnthropicRequest, options AnthropicToR
 
 	// An explicit thinking disable takes precedence over output_config.effort.
 	effort := anthropicReasoningEffort(req)
-	if (openai.GPT63ModelID(req.Model) != "" || openai.GPT62ModelID(req.Model) != "" || openai.IsGPT61SolModelSpelling(req.Model) || openai.IsGPT61TerraModelSpelling(req.Model)) && req.OutputConfig != nil && req.OutputConfig.Effort == "max" && effort != "none" {
+	if (openai.GPT62ModelID(req.Model) != "" || openai.IsGPT61SolModelSpelling(req.Model) || openai.IsGPT61TerraModelSpelling(req.Model)) && req.OutputConfig != nil && req.OutputConfig.Effort == "max" && effort != "none" {
 		effort = "max"
 	}
 	out.Reasoning = &ResponsesReasoning{
@@ -388,16 +388,10 @@ func fromResponsesCallID(id string) string {
 	return id
 }
 
-// anthropicImageToDataURI returns a URL source unchanged or encodes base64 data
-// as a data URI. Returns "" if the source is nil or has no image data.
+// anthropicImageToDataURI converts an AnthropicImageSource to a data URI string.
+// Returns "" if the source is nil or has no data.
 func anthropicImageToDataURI(src *AnthropicImageSource) string {
-	if src == nil {
-		return ""
-	}
-	if src.Type == "url" {
-		return src.URL
-	}
-	if src.Data == "" {
+	if src == nil || src.Data == "" {
 		return ""
 	}
 	mediaType := src.MediaType
@@ -526,12 +520,7 @@ func boolPtr(v bool) *bool {
 // request until someone edited this line.
 func isReasoningModel(model string) bool {
 	major, ok := openAIModelGeneration(model)
-	return (ok && major >= 5) ||
-		openai.IsGPT6SolOrLunaModelSpelling(model) ||
-		openai.IsGPT61SolModelSpelling(model) ||
-		openai.IsGPT61TerraModelSpelling(model) ||
-		openai.GPT62ModelID(model) != "" ||
-		openai.GPT63ModelID(model) != ""
+	return (ok && major >= 5) || openai.IsGPT6SolOrLunaModelSpelling(model)
 }
 
 // openAIModelGeneration extracts N from a "gpt-N[.M][-suffix]" model id.

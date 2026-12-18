@@ -197,6 +197,7 @@ func TestForward_PerTurnControlMessageOutputConfig(t *testing.T) {
 				account.Extra["anthropic_passthrough"] = mode == "apikey_passthrough"
 				if strings.HasPrefix(mode, "oauth") {
 					account = newAnthropicOAuthAccountForPartialUsageTest()
+					account.Extra = map[string]any{"xiu_beta_enabled": false}
 				}
 				upstream := &anthropicHTTPUpstreamRecorder{resp: &http.Response{
 					StatusCode: http.StatusOK,
@@ -317,13 +318,16 @@ func TestSanitizeAnthropicBodyForBetaTokens_MidConversationOutputConfig_Idempote
 func TestBuildUpstreamRequestOAuthMimic_MidConversationOutputConfig(t *testing.T) {
 	cases := []struct {
 		name              string
-		policyFilterDrops bool
+		xiuBetaEnabled    bool
+		policyFilterDrops []string
 		wantHeaderHasBeta bool
 		wantMsgLen        int
 		wantFieldOnFirst  bool
 	}{
-		{"default_mimic_keeps_beta", false, true, 2, true},
-		{"policy_filter_drops_beta", true, false, 1, false},
+		{"default_mimic_keeps_beta", false, nil, true, 2, true},
+		{"policy_filter_drops_beta", false, []string{claude.BetaMidConversationOutputConfig}, false, 1, false},
+		{"xiu_keeps_control_with_per_turn_beta", true, []string{claude.BetaMidConversationOutputConfig}, false, 2, true},
+		{"xiu_strips_control_when_both_betas_are_filtered", true, []string{claude.BetaMidConversationOutputConfig, claude.BetaPerTurnControl}, false, 1, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -331,12 +335,17 @@ func TestBuildUpstreamRequestOAuthMimic_MidConversationOutputConfig(t *testing.T
 			rec := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(rec)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
-			if tc.policyFilterDrops {
-				c.Set(betaPolicyFilterSetKey, map[string]struct{}{claude.BetaMidConversationOutputConfig: {}})
+			if len(tc.policyFilterDrops) > 0 {
+				dropped := make(map[string]struct{}, len(tc.policyFilterDrops))
+				for _, beta := range tc.policyFilterDrops {
+					dropped[beta] = struct{}{}
+				}
+				c.Set(betaPolicyFilterSetKey, dropped)
 			}
 
 			account := &Account{ID: 701, Platform: PlatformAnthropic, Type: AccountTypeOAuth,
 				Credentials: map[string]any{"access_token": "oauth-tok"},
+				Extra:       map[string]any{"xiu_beta_enabled": tc.xiuBetaEnabled},
 				Status:      StatusActive,
 				Schedulable: true,
 			}

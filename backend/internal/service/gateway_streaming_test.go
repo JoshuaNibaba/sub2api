@@ -42,7 +42,7 @@ func TestParseSSEUsage_MessageStart(t *testing.T) {
 	require.Equal(t, 100, usage.InputTokens)
 	require.Equal(t, 50, usage.CacheCreationInputTokens)
 	require.Equal(t, 200, usage.CacheReadInputTokens)
-	require.Equal(t, 0, usage.OutputTokens, "message_start 未携带 output_tokens 时输出用量保持 0")
+	require.Equal(t, 0, usage.OutputTokens, "message_start 不应设置 output_tokens")
 }
 
 func TestParseSSEUsage_MessageDelta(t *testing.T) {
@@ -555,6 +555,12 @@ func TestSSEEventNeedsJSONParse(t *testing.T) {
 			eventName: "ping",
 			data:      `{"type":"ping"}`,
 			want:      false,
+		},
+		{
+			name:      "error payload is parsed even with a different event name",
+			eventName: "content_block_delta",
+			data:      `{"type":"error","error":{"message":"upstream failed"}}`,
+			want:      true,
 		},
 		{
 			name:      "message_start needs usage parsing",
