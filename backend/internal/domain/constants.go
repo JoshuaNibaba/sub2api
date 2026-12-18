@@ -14,6 +14,8 @@ const (
 const (
 	RoleAdmin = "admin"
 	RoleUser  = "user"
+	RoleSuperAdmin = "super-admin"
+	RoleEnterpriseUser = "enterprise-user"
 )
 
 // Platform constants
