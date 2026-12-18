@@ -36,8 +36,6 @@ const (
 	FieldExtra = "extra"
 	// FieldProxyID holds the string denoting the proxy_id field in the database.
 	FieldProxyID = "proxy_id"
-	// FieldOwnerUserID holds the string denoting the owner_user_id field in the database.
-	FieldOwnerUserID = "owner_user_id"
 	// FieldProxyFallbackOriginID holds the string denoting the proxy_fallback_origin_id field in the database.
 	FieldProxyFallbackOriginID = "proxy_fallback_origin_id"
 	// FieldConcurrency holds the string denoting the concurrency field in the database.
@@ -143,7 +141,6 @@ var Columns = []string{
 	FieldCredentials,
 	FieldExtra,
 	FieldProxyID,
-	FieldOwnerUserID,
 	FieldProxyFallbackOriginID,
 	FieldConcurrency,
 	FieldLoadFactor,
@@ -297,11 +294,6 @@ func ByType(opts ...sql.OrderTermOption) OrderOption {
 // ByProxyID orders the results by the proxy_id field.
 func ByProxyID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldProxyID, opts...).ToFunc()
-}
-
-// ByOwnerUserID orders the results by the owner_user_id field.
-func ByOwnerUserID(opts ...sql.OrderTermOption) OrderOption {
-	return sql.OrderByField(FieldOwnerUserID, opts...).ToFunc()
 }
 
 // ByProxyFallbackOriginID orders the results by the proxy_fallback_origin_id field.
