@@ -816,6 +816,8 @@ type UpstreamFailoverError struct {
 	// account over a fresh connection; the reset is not an account failure and
 	// must not trigger sticky-session escape or a schedule-result failure.
 	ConnectionResetBeforeOutput bool
+	Anthropic429Class           Anthropic429Class
+	Anthropic429Evidence        string
 }
 
 func (e *UpstreamFailoverError) Error() string {
