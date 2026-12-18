@@ -95,6 +95,20 @@ func (a *Account) IsOwnedBy(userID int64) bool {
 	return a != nil && userID > 0 && a.OwnerUserID != nil && *a.OwnerUserID == userID
 }
 
+func (a *Account) IsOllamaCloud() bool {
+	return a != nil && IsOllamaCloud(a.Platform)
+}
+
+func (a *Account) GetOllamaCloudAccountMode() string {
+	if a == nil || !a.IsOllamaCloud() || a.Type != AccountTypeAPIKey {
+		return ""
+	}
+	if strings.TrimSpace(a.GetCredential("account_mode")) == AccountModeOllamaCredits {
+		return AccountModeOllamaCredits
+	}
+	return AccountModeOllamaLegacy
+}
+
 type OpenAIEndpointCapability string
 
 const openAILongContextBillingEnabledKey = "openai_long_context_billing_enabled"

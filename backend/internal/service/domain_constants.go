@@ -20,6 +20,8 @@ const (
 const (
 	RoleAdmin = domain.RoleAdmin
 	RoleUser  = domain.RoleUser
+	RoleSuperAdmin = domain.RoleSuperAdmin
+	RoleEnterpriseUser = domain.RoleEnterpriseUser
 )
 
 // Affiliate rebate settings
