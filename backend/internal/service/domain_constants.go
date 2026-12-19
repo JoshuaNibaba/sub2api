@@ -18,9 +18,22 @@ const (
 
 // Role constants
 const (
-	RoleAdmin = domain.RoleAdmin
-	RoleUser  = domain.RoleUser
+	RoleSuperAdmin = domain.RoleSuperAdmin
+	RoleAdmin      = domain.RoleAdmin
+	RoleUser       = domain.RoleUser
 )
+
+// IsSuperAdminRole reports whether role is the legacy owner-level administrator.
+func IsSuperAdminRole(role string) bool {
+	return domain.IsSuperAdminRole(role)
+}
+
+// IsStaffRole reports whether role grants panel administrator access.
+// It accepts both "admin" and the legacy "super_admin" role so databases
+// created by the pre-sync fork keep working after upstream updates.
+func IsStaffRole(role string) bool {
+	return domain.IsStaffRole(role)
+}
 
 // Affiliate rebate settings
 const (

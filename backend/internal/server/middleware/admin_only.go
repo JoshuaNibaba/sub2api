@@ -16,8 +16,8 @@ func AdminOnly() gin.HandlerFunc {
 			return
 		}
 
-		// 检查是否为管理员
-		if role != service.RoleAdmin {
+		// 检查是否为管理员（含历史 super_admin 角色）
+		if !service.IsStaffRole(role) {
 			AbortWithError(c, 403, "FORBIDDEN", "Admin access required")
 			return
 		}

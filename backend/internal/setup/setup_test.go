@@ -524,8 +524,8 @@ func TestPrepareAdminCredentialsAcceptsBcryptMaxLengthPassword(t *testing.T) {
 func expectAdminBootstrapCounts(mock sqlmock.Sqlmock, totalUsers, adminUsers int64) {
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(1) FROM users")).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(totalUsers))
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(1) FROM users WHERE role = $1")).
-		WithArgs(service.RoleAdmin).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(1) FROM users WHERE role IN ($1, $2)")).
+		WithArgs(service.RoleAdmin, service.RoleSuperAdmin).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(adminUsers))
 }
 

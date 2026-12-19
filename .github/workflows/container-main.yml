@@ -51,6 +51,5 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             COMMIT=${{ github.sha }}
-            VERSION=main-${{ github.run_number }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

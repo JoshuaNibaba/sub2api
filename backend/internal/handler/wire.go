@@ -167,6 +167,11 @@ func ProvideSystemHandler(updateService *service.UpdateService, lockService *ser
 
 // ProvideSettingHandler creates SettingHandler with version from BuildInfo
 func ProvideSettingHandler(settingService *service.SettingService, buildInfo BuildInfo, notificationEmailService *service.NotificationEmailService) *SettingHandler {
+	// Keep the version used by the server-injected window.__APP_CONFIG__ in sync with
+	// the value the HTTP handler reports. Without this the embedded frontend hydrates
+	// an empty version (the sidebar badge renders nothing) while /api/v1/settings/public
+	// returns a real version string.
+	settingService.SetVersion(buildInfo.Version)
 	h := NewSettingHandler(settingService, buildInfo.Version)
 	h.SetNotificationEmailService(notificationEmailService)
 	return h

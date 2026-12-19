@@ -354,7 +354,7 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User, field
 	}
 	// 停用或降级时在同一事务内吊销 MCP 授权，恢复账号或角色后旧授权不会复活。
 	disabled := fields.Status && updated.Status != existing.Status && updated.Status != service.StatusActive
-	demoted := fields.Role && updated.Role != existing.Role && updated.Role != service.RoleAdmin
+	demoted := fields.Role && updated.Role != existing.Role && !service.IsStaffRole(updated.Role)
 	if disabled || demoted {
 		exec := txAwareSQLExecutor(txCtx, r.sql, r.client)
 		if exec == nil {
@@ -1506,7 +1506,7 @@ func (r *userRepository) RemoveGroupFromUserAllowedGroups(ctx context.Context, u
 func (r *userRepository) GetFirstAdmin(ctx context.Context) (*service.User, error) {
 	m, err := r.client.User.Query().
 		Where(
-			dbuser.RoleEQ(service.RoleAdmin),
+			dbuser.RoleIn(service.RoleAdmin, service.RoleSuperAdmin),
 			dbuser.StatusEQ(service.StatusActive),
 		).
 		Order(dbent.Asc(dbuser.FieldID)).

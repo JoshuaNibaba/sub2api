@@ -12,8 +12,12 @@ const (
 
 // Role constants
 const (
-	RoleAdmin = "admin"
-	RoleUser  = "user"
+	// RoleSuperAdmin is the owner-level administrator role inherited from the
+	// pre-sync fork. It carries full panel access and must be treated as staff
+	// everywhere RoleAdmin is accepted.
+	RoleSuperAdmin = "super_admin"
+	RoleAdmin      = "admin"
+	RoleUser       = "user"
 )
 
 // Platform constants

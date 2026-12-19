@@ -72,7 +72,18 @@ type User struct {
 }
 
 func (u *User) IsAdmin() bool {
-	return u.Role == RoleAdmin
+	if u == nil {
+		return false
+	}
+	return IsStaffRole(u.Role)
+}
+
+// IsSuperAdmin reports whether the user holds the legacy owner-level role.
+func (u *User) IsSuperAdmin() bool {
+	if u == nil {
+		return false
+	}
+	return IsSuperAdminRole(u.Role)
 }
 
 func (u *User) IsActive() bool {

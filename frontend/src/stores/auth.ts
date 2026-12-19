@@ -13,6 +13,7 @@ import type {
   AuthResponse,
   ActionCaptchaRequestProof
 } from '@/types'
+import { isStaffRole, isSuperAdminRole } from '@/utils/roles'
 
 const AUTH_TOKEN_KEY = 'auth_token'
 const AUTH_USER_KEY = 'auth_user'
@@ -93,8 +94,11 @@ export const useAuthStore = defineStore('auth', () => {
   })
 
   const isAdmin = computed(() => {
-    return user.value?.role === 'admin'
+    // "super_admin" is the legacy owner role kept by this fork's database.
+    return isStaffRole(user.value?.role)
   })
+
+  const isSuperAdmin = computed(() => isSuperAdminRole(user.value?.role))
 
   const isSimpleMode = computed(() => runMode.value === 'simple')
   const hasPendingAuthSession = computed(() => pendingAuthSession.value !== null)
@@ -498,6 +502,7 @@ export const useAuthStore = defineStore('auth', () => {
     // Computed
     isAuthenticated,
     isAdmin,
+    isSuperAdmin,
     isSimpleMode,
     hasPendingAuthSession,
 
